@@ -55,6 +55,7 @@ def check_png(rel, expected_size):
 wiz_install = check_json("wizard/install")
 wiz_config = check_json("wizard/config")
 wiz_upgrade = check_json("wizard/upgrade")
+wiz_uninstall = check_json("wizard/uninstall")
 priv_out = check_json("config/privilege")
 res_out = check_json("config/resource")
 priv_in = check_json("app/config/privilege")
@@ -69,7 +70,12 @@ if (priv_out or {}).get("defaults", {}).get("run-as") != "package":
     errors.append("外层 config/privilege 未声明 run-as: package")
 if (priv_in or {}).get("defaults", {}).get("run-as") != "package":
     errors.append("内层 app/config/privilege 未声明 run-as: package")
-for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_config), ("wizard/upgrade", wiz_upgrade)):
+for wname, wobj in (
+    ("wizard/install", wiz_install),
+    ("wizard/config", wiz_config),
+    ("wizard/upgrade", wiz_upgrade),
+    ("wizard/uninstall", wiz_uninstall),
+):
     if not isinstance(wobj, list) or not wobj:
         errors.append(f"{wname} 必须为非空 JSON 数组")
 
@@ -123,6 +129,19 @@ for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_confi
             errors.append(f"{wname} 缺少 wizard_port 自定义端口字段")
         elif str(port_items[0].get("initValue") or "") != str(kv.get("service_port") or ""):
             errors.append(f"{wname} wizard_port initValue 与 manifest.service_port 不一致")
+
+if isinstance(wiz_uninstall, list):
+    uninst_items = [
+        it for step in wiz_uninstall if isinstance(step, dict)
+        for it in (step.get("items") or [])
+        if isinstance(it, dict) and it.get("field") == "wizard_data_action"
+    ]
+    if not uninst_items:
+        errors.append("wizard/uninstall 缺少 wizard_data_action 数据清理选项字段")
+    else:
+        opt_vals = {str(o.get("value")) for o in (uninst_items[0].get("options") or []) if isinstance(o, dict)}
+        if not {"keep", "delete"}.issubset(opt_vals):
+            errors.append(f"wizard/uninstall wizard_data_action 必须包含 keep 与 delete 选项，实际: {opt_vals}")
 
 # 4. 图标尺寸与一致性校验
 ic64_out = check_png("ICON.PNG", (64, 64))

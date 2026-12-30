@@ -33,7 +33,7 @@ import notifier
 import wps_api
 import wps_auth
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 APP_NAME = "WPS 签到助手（第三方）"
 FEEDBACK_EMAIL = "1182248344@qq.com"
 REPO_URL = "https://github.com/Manyueya/wpssign-fnos"

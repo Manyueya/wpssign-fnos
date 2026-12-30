@@ -1,3 +1,45 @@
 #!/bin/bash
-echo "WPS 每日签到 卸载完成回调"
+umask 077
+
+### 卸载完成回调：按用户在 wizard/uninstall 中的选择保留或全部清空本地应用数据
+### 注意：TRIM_PKGVAR 目录本身由飞牛平台管理（父目录属 root），run-as: package 无权删除目录本身，
+### 因此“全部删除”时仅清空目录内的全部文件与子目录，并校验是否清空干净。
+
+write_temp_log() {
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" > "${TRIM_TEMP_LOGFILE}"
+    fi
+}
+
+clear_dir_contents() {
+    local d="${1:-}"
+    [ -n "${d}" ] || return 0
+    [ -d "${d}" ] || return 0
+    rm -rf "${d}"/* "${d}"/.[!.]* "${d}"/..?* 2>/dev/null || true
+    local left
+    left="$(ls -A "${d}" 2>/dev/null | wc -l | tr -d '[:space:]')"
+    if [ "${left:-0}" != "0" ]; then
+        write_temp_log "清理应用数据时仍有 ${left} 个文件未能删除（目录：${d}），请检查目录权限。"
+        echo "ERROR: residual files (${left}) remain in ${d}" >&2
+        return 1
+    fi
+    return 0
+}
+
+ACTION="${wizard_data_action:-keep}"
+
+if [ "${ACTION}" = "delete" ]; then
+    echo "wizard_data_action=delete: clearing all local application data..."
+    clear_dir_contents "${TRIM_PKGVAR:-}" || exit 1
+    if [ -n "${TRIM_PKGHOME:-}" ] && [ "${TRIM_PKGHOME}" != "${TRIM_PKGVAR:-}" ]; then
+        clear_dir_contents "${TRIM_PKGHOME}" || exit 1
+    fi
+    echo "All local application data cleared."
+else
+    echo "wizard_data_action=keep: preserving local config and history."
+    if [ -n "${TRIM_PKGVAR:-}" ] && [ -d "${TRIM_PKGVAR}" ]; then
+        rm -f "${TRIM_PKGVAR}/app.pid" "${TRIM_PKGVAR}"/wps-config.json.tmp.* 2>/dev/null || true
+    fi
+fi
+
 exit 0

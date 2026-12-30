@@ -1,7 +1,7 @@
 appname               = wpssign
-version               = 1.2.1
+version               = 1.2.2
 display_name          = WPS 签到助手（第三方）
-desc                  = 非官方第三方 WPS 积分签到工具（默认占用端口 8393，支持安装时或安装后自行修改端口）：内置 WPS 官方双通道扫码登录（兼容 Copy as cURL 兜底），支持多账号管理、每日自动错峰完成基础签到/日常任务/免费抽奖/天天领福利与灵犀领智点，提供企业微信/飞书/钉钉/Bark/PushPlus 五渠道结果推送。全部接口直连官方，本地加密，凭据仅以 0600 权限保存在你的 NAS 本机（仅管理员可见）。问题反馈邮箱：1182248344@qq.com，GitHub 仓库：https://github.com/Manyueya/wpssign-fnos。
+desc                  = 非官方第三方 WPS 积分签到工具（默认占用端口 8393，安装时或安装后均可自行修改端口；卸载时支持选择保留或全部删除本地数据）：内置 WPS 官方双通道扫码登录（兼容 Copy as cURL 粘贴兜底），支持多账号管理、每日自动错峰完成基础签到/日常任务/免费抽奖/天天领福利与灵犀领智点，提供企业微信/飞书/钉钉/Bark/PushPlus 五渠道结果推送。全部接口直连官方且纯本地加密，登录凭据仅以 0600 权限保存在你的 NAS 本机（仅管理员可见）。问题反馈邮箱：1182248344@qq.com，GitHub 仓库：https://github.com/Manyueya/wpssign-fnos。
 platform              = all
 source                = thirdparty
 maintainer            = Manyueya & Antigravity
@@ -12,5 +12,5 @@ checkport             = true
 desktop_uidir         = ui
 desktop_applaunchname = wpssign.main
 ctl_stop              = true
-changelog             = v1.2.1:新增安装前端口占用说明与自定义端口支持，修复连续签到天数读取、存量账号昵称自动补全及福利摘要叠字问题。
+changelog             = v1.2.2:新增卸载时是否全部删除本地数据的选择向导，优化应用说明描述；含自定义端口、连续签到天数与昵称自动补全。
 checksum              = 00000000000000000000000000000000
