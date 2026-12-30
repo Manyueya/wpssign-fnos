@@ -31,6 +31,11 @@ cd wpssign
 
 脚本会自动完成语法与安全门禁校验、归零 tar 属主并输出 `../wpssign.fpk`。如需提交飞牛官方应用商店，请进一步使用飞牛官方 `fnpack` 工具附加开发者证书签名。
 
+## 维护者（Maintainers）
+
+- **[@Manyueya](https://github.com/Manyueya)** — 项目作者与维护者
+- **Antigravity** — 共同维护者（架构设计、安全加固与闭环验证）
+
 ## 问题反馈
 
 - **GitHub 仓库 / Issues**：https://github.com/Manyueya/wpssign-fnos
