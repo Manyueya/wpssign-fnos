@@ -1,0 +1,21 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# macOS metadata
+.DS_Store
+._*
+
+# Local runtime & credentials (never commit user cookies/configs/logs)
+wps-config.json
+wps-config.json.*
+*.log
+*.log.*
+app.pid
+
+# Build artifacts
+*.fpk
+app.tgz
+stage/
+dist/

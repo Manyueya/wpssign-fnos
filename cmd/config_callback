@@ -1,0 +1,23 @@
+#!/bin/bash
+
+### 配置变更回调：如服务正在运行则平滑重启以加载新配置
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MAIN_SCRIPT="${SCRIPT_DIR}/main"
+if [ ! -x "${MAIN_SCRIPT}" ] && [ -n "${TRIM_APPDEST:-}" ]; then
+    MAIN_SCRIPT="$(dirname "${TRIM_APPDEST}")/cmd/main"
+fi
+
+if [ -x "${MAIN_SCRIPT}" ]; then
+    if "${MAIN_SCRIPT}" status >/dev/null 2>&1; then
+        "${MAIN_SCRIPT}" stop >/dev/null 2>&1 || true
+        if ! "${MAIN_SCRIPT}" start >/dev/null 2>&1; then
+            if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+                echo "配置更新后重启服务失败，请查看应用运行日志。" > "${TRIM_TEMP_LOGFILE}"
+            fi
+            exit 1
+        fi
+    fi
+fi
+
+exit 0

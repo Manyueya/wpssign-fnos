@@ -1,0 +1,162 @@
+#!/bin/bash
+umask 077
+
+LOG_FILE="${TRIM_PKGVAR}/info.log"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+APP_DIR="${TRIM_APPDEST}"
+PORT="${TRIM_SERVICE_PORT:-8393}"
+CONFIG_FILE="${TRIM_PKGVAR}/wps-config.json"
+
+PYTHON_BIN="$(command -v python3 || true)"
+if [ -z "${PYTHON_BIN}" ] && [ -x "/usr/bin/python3" ]; then
+    PYTHON_BIN="/usr/bin/python3"
+fi
+
+write_temp_log() {
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" > "${TRIM_TEMP_LOGFILE}"
+    fi
+}
+
+rotate_log_if_needed() {
+    if [ -f "${LOG_FILE}" ]; then
+        local size=0
+        size="$(wc -c < "${LOG_FILE}" 2>/dev/null || echo 0)"
+        if [ "${size}" -ge 5242880 ] 2>/dev/null; then
+            mv -f "${LOG_FILE}" "${LOG_FILE}.1" 2>/dev/null || true
+        fi
+    fi
+}
+
+log_msg() {
+    mkdir -p "${TRIM_PKGVAR}" 2>/dev/null || true
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+}
+
+check_process() {
+    local pid=$1
+    if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+        if [ -r "/proc/${pid}/cmdline" ]; then
+            if ! tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -q "server\.py"; then
+                return 1
+            fi
+        fi
+        return 0
+    fi
+    return 1
+}
+
+port_ready() {
+    if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
+        exec 3>&- 2>/dev/null
+        return 0
+    fi
+    return 1
+}
+
+status() {
+    if [ -f "${PID_FILE}" ]; then
+        local pid
+        pid="$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')"
+        if check_process "${pid}"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 1
+}
+
+start_process() {
+    if status; then
+        log_msg "already running (pid $(head -n 1 "${PID_FILE}"))"
+        return 0
+    fi
+
+    if [ -z "${PYTHON_BIN}" ] || { ! command -v "${PYTHON_BIN}" >/dev/null 2>&1 && [ ! -x "${PYTHON_BIN}" ]; }; then
+        write_temp_log "未找到 python3 运行环境，无法启动服务。"
+        log_msg "ERROR: python3 not found"
+        return 1
+    fi
+
+    mkdir -p "${TRIM_PKGVAR}"
+    chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+    rotate_log_if_needed
+
+    log_msg "starting wpssign server on port ${PORT} ..."
+    "${PYTHON_BIN}" "${APP_DIR}/server.py" --port "${PORT}" --config "${CONFIG_FILE}" >> "${LOG_FILE}" 2>&1 &
+    local new_pid=$!
+    printf "%s\n" "${new_pid}" > "${PID_FILE}"
+
+    # 15 秒内同时检测进程存活与端口监听就绪，超时或进程提前退出均返回非 0
+    local i=0
+    while [ ${i} -lt 15 ]; do
+        if ! check_process "${new_pid}"; then
+            rm -f "${PID_FILE}"
+            write_temp_log "服务进程启动后提前退出，请查看日志：${LOG_FILE}"
+            log_msg "ERROR: process ${new_pid} exited prematurely"
+            return 1
+        fi
+        if port_ready; then
+            log_msg "started and listening on 127.0.0.1:${PORT} (pid ${new_pid})"
+            return 0
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+
+    # 超时未就绪：清理残留进程并返回失败
+    log_msg "ERROR: port ${PORT} not ready after 15s (pid ${new_pid}), cleaning up"
+    if check_process "${new_pid}"; then
+        kill -TERM "${new_pid}" 2>/dev/null || true
+        sleep 1
+        if check_process "${new_pid}"; then
+            kill -KILL "${new_pid}" 2>/dev/null || true
+        fi
+    fi
+    rm -f "${PID_FILE}"
+    write_temp_log "服务启动超时（端口 ${PORT} 未在 15 秒内就绪），请检查端口占用或日志：${LOG_FILE}"
+    return 1
+}
+
+stop_process() {
+    if [ -r "${PID_FILE}" ]; then
+        local pid
+        pid="$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')"
+        if check_process "${pid}"; then
+            kill -TERM "${pid}" 2>/dev/null || true
+            local i=0
+            while check_process "${pid}" && [ ${i} -lt 10 ]; do
+                sleep 1
+                i=$((i + 1))
+            done
+            if check_process "${pid}"; then
+                kill -KILL "${pid}" 2>/dev/null || true
+                sleep 1
+            fi
+            log_msg "stopped (pid ${pid})"
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 0
+}
+
+case "${1:-}" in
+    start)
+        start_process && exit 0 || exit 1
+        ;;
+    stop)
+        stop_process
+        exit 0
+        ;;
+    status)
+        if status; then
+            exit 0
+        else
+            exit 3
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|status}"
+        exit 1
+        ;;
+esac

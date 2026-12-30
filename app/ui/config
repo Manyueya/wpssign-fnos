@@ -1,0 +1,13 @@
+{
+    ".url": {
+        "wpssign.main": {
+            "title": "WPS 签到助手（第三方）",
+            "icon": "images/icon_{0}.png",
+            "type": "url",
+            "protocol": "http",
+            "port": "8393",
+            "url": "/",
+            "allUsers": false
+        }
+    }
+}

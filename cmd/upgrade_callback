@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "WPS 每日签到 升级完成回调"
+exit 0

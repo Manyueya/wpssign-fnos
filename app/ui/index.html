@@ -1,0 +1,2695 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>WPS 签到助手（第三方）</title>
+<style>
+:root{
+  --bg:#f4f6fb;
+  --card:#ffffff;
+  --card-sub:#f8fafd;
+  --line:#e4e9f2;
+  --line-strong:#cfd8e8;
+  --txt:#0f172a;
+  --txt-2:#334155;
+  --muted:#64748b;
+  --brand:#3b63f6;
+  --brand-h:#2952e3;
+  --brand-soft:rgba(59,99,246,.10);
+  --brand-line:rgba(59,99,246,.24);
+  --ok:#15803d;
+  --ok-bg:#dcfce7;
+  --ok-line:#bbf7d0;
+  --warn:#b45309;
+  --warn-bg:#fef3c7;
+  --warn-line:#fde68a;
+  --bad:#dc2626;
+  --bad-bg:#fee2e2;
+  --bad-line:#fecaca;
+  --gold:#a16207;
+  --gold-bg:#fffbeb;
+  --gold-line:#fde68a;
+  --ghost-bg:#eef2f9;
+  --ghost-h:#e2e8f4;
+  --input-bg:#fbfcfe;
+  --log-bg:#0f172a;
+  --log-txt:#cbd5e1;
+  --shadow:0 1px 2px rgba(15,23,42,.04),0 6px 20px rgba(15,23,42,.05);
+  --shadow-lg:0 12px 36px rgba(15,23,42,.18);
+  --r:16px;
+  --r-sm:10px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0b1120;
+    --card:#111827;
+    --card-sub:#162032;
+    --line:#1f2c42;
+    --line-strong:#314260;
+    --txt:#f1f5f9;
+    --txt-2:#cbd5e1;
+    --muted:#94a3b8;
+    --brand:#5b83ff;
+    --brand-h:#466ff2;
+    --brand-soft:rgba(91,131,255,.16);
+    --brand-line:rgba(91,131,255,.34);
+    --ok:#4ade80;
+    --ok-bg:rgba(34,197,94,.14);
+    --ok-line:rgba(74,222,128,.28);
+    --warn:#fbbf24;
+    --warn-bg:rgba(245,158,11,.15);
+    --warn-line:rgba(251,191,36,.30);
+    --bad:#f87171;
+    --bad-bg:rgba(239,68,68,.16);
+    --bad-line:rgba(248,113,113,.32);
+    --gold:#fcd34d;
+    --gold-bg:rgba(245,158,11,.15);
+    --gold-line:rgba(252,211,77,.28);
+    --ghost-bg:#1c2840;
+    --ghost-h:#253552;
+    --input-bg:#0d1424;
+    --log-bg:#070c17;
+    --log-txt:#cbd5e1;
+    --shadow:0 1px 2px rgba(0,0,0,.24),0 8px 24px rgba(0,0,0,.28);
+    --shadow-lg:0 16px 44px rgba(0,0,0,.55);
+  }
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{min-height:100%}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  background:var(--bg);
+  color:var(--txt);
+  font-size:14px;
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
+[hidden]{display:none !important}
+
+/* ---------- 主容器 ---------- */
+.app{
+  max-width:780px;
+  margin:0 auto;
+  padding:20px 16px 48px;
+}
+
+/* ---------- 极简顶栏 ---------- */
+.topbar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:16px;
+}
+.brand{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  min-width:0;
+}
+.brand-icon{
+  width:42px;height:42px;
+  border-radius:11px;
+  flex-shrink:0;
+  overflow:hidden;
+  background:linear-gradient(135deg,#2563eb,#0ea5e9);
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 4px 12px rgba(59,99,246,.28);
+}
+.brand-icon img{width:100%;height:100%;object-fit:cover;display:block}
+.brand-icon svg{width:24px;height:24px;color:#fff}
+.brand-meta{min-width:0}
+.brand-title{
+  font-size:17px;font-weight:700;line-height:1.25;letter-spacing:-.1px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.brand-sub{
+  font-size:12px;color:var(--muted);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.top-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+
+/* ---------- 按钮 ---------- */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:1px solid transparent;border-radius:10px;
+  padding:8px 14px;font-size:13px;font-weight:600;line-height:1.2;
+  cursor:pointer;white-space:nowrap;user-select:none;
+  background:var(--brand);color:#fff;
+  transition:background .15s,border-color .15s,opacity .15s,transform .08s;
+}
+.btn:hover:not(:disabled){background:var(--brand-h)}
+.btn:active:not(:disabled){transform:translateY(1px)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn svg{width:15px;height:15px;flex-shrink:0}
+.btn.ghost{background:var(--ghost-bg);color:var(--txt-2)}
+.btn.ghost:hover:not(:disabled){background:var(--ghost-h)}
+.btn.outline{background:var(--card);color:var(--txt-2);border-color:var(--line)}
+.btn.outline:hover:not(:disabled){border-color:var(--line-strong);background:var(--card-sub)}
+.btn.danger{background:var(--bad);color:#fff}
+.btn.danger:hover:not(:disabled){opacity:.9}
+.btn.danger-soft{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+.btn.danger-soft:hover:not(:disabled){filter:brightness(.96)}
+.btn.sm{padding:6px 11px;font-size:12.5px;border-radius:8px}
+.btn.xs{padding:4px 9px;font-size:11.5px;border-radius:7px}
+.btn.lg{padding:11px 20px;font-size:14px;border-radius:12px}
+.btn.link{
+  background:transparent;color:var(--brand);padding:4px 6px;border:0;font-weight:500;
+}
+.btn.link:hover:not(:disabled){background:var(--brand-soft)}
+.icon-btn{
+  width:34px;height:34px;padding:0;border-radius:9px;
+  background:transparent;border:1px solid transparent;color:var(--muted);
+  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.icon-btn:hover{background:var(--ghost-bg);color:var(--txt)}
+.icon-btn svg{width:18px;height:18px}
+
+/* ---------- 失效预警横幅 ---------- */
+.alert-banner{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  background:var(--bad-bg);border:1px solid var(--bad-line);color:var(--bad);
+  border-radius:14px;padding:11px 14px;margin-bottom:14px;font-size:13px;
+}
+.alert-banner-tx{display:flex;align-items:center;gap:8px;min-width:0;line-height:1.45}
+.alert-banner-tx svg{width:17px;height:17px;flex-shrink:0}
+.alert-banner-tx span{word-break:break-word}
+
+/* ---------- 运行任务进度条 ---------- */
+.job-bar{
+  background:var(--card);border:1px solid var(--brand-line);
+  border-radius:14px;padding:12px 15px;margin-bottom:14px;
+  box-shadow:var(--shadow);
+}
+.job-bar-top{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  font-size:12.5px;margin-bottom:8px;
+}
+.job-bar-title{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--brand)}
+.job-bar-meta{color:var(--muted);font-size:12px}
+.progress-track{
+  height:6px;border-radius:999px;background:var(--brand-soft);overflow:hidden;
+}
+.progress-fill{
+  height:100%;border-radius:999px;
+  background:linear-gradient(90deg,var(--brand),#0ea5e9);
+  transition:width .35s ease;
+}
+.progress-fill.indeterminate{
+  width:42% !important;
+  animation:indet 1.35s ease-in-out infinite;
+}
+@keyframes indet{
+  0%{transform:translateX(-110%)}
+  100%{transform:translateX(260%)}
+}
+
+/* ---------- 分区头 ---------- */
+.sec-hd{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin:18px 0 10px;flex-wrap:wrap;
+}
+.sec-hd.first{margin-top:4px}
+.sec-title{
+  font-size:14px;font-weight:700;color:var(--txt);
+  display:flex;align-items:center;gap:7px;
+}
+.sec-count{
+  font-size:11.5px;font-weight:600;color:var(--muted);
+  background:var(--ghost-bg);padding:2px 8px;border-radius:999px;
+}
+.sec-hint{font-size:12px;color:var(--muted)}
+
+/* ---------- 卡片 ---------- */
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--shadow);
+}
+
+/* ---------- 空状态 ---------- */
+.empty-card{
+  text-align:center;padding:38px 22px 34px;
+}
+.empty-ico{
+  width:56px;height:56px;margin:0 auto 14px;border-radius:16px;
+  background:var(--brand-soft);color:var(--brand);
+  display:flex;align-items:center;justify-content:center;
+}
+.empty-ico svg{width:28px;height:28px}
+.empty-card h2{font-size:16px;font-weight:700;margin-bottom:6px}
+.empty-card p{
+  font-size:13px;color:var(--muted);max-width:420px;margin:0 auto 20px;line-height:1.65;
+}
+.empty-actions{display:flex;flex-direction:column;align-items:center;gap:8px}
+
+/* ---------- 账号状态卡 ---------- */
+.acc-list{display:flex;flex-direction:column;gap:11px}
+.acc-card{
+  position:relative;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:15px 16px;box-shadow:var(--shadow);
+  transition:border-color .15s,box-shadow .15s;
+}
+.acc-card:hover{border-color:var(--line-strong)}
+.acc-card.expired{border-color:var(--bad-line)}
+.acc-card.menu-open{z-index:25}
+.acc-top{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+}
+.acc-id-wrap{display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap;flex:1}
+.dot{
+  width:9px;height:9px;border-radius:50%;flex-shrink:0;background:var(--muted);
+}
+.dot.ok{background:#22c55e;box-shadow:0 0 0 3px var(--ok-bg)}
+.dot.bad{background:#ef4444;box-shadow:0 0 0 3px var(--bad-bg)}
+.dot.warn{background:#f59e0b;box-shadow:0 0 0 3px var(--warn-bg)}
+.dot.run{background:var(--brand);box-shadow:0 0 0 3px var(--brand-soft);animation:pulse 1.2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+.acc-name{
+  font-size:15px;font-weight:700;color:var(--txt);
+  max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.acc-nick{font-size:12px;color:var(--muted);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acc-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+.badge{
+  display:inline-flex;align-items:center;gap:4px;
+  font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;
+  white-space:nowrap;border:1px solid transparent;
+}
+.badge.ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-line)}
+.badge.bad{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+.badge.warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-line)}
+.badge.run{background:var(--brand-soft);color:var(--brand);border-color:var(--brand-line)}
+.badge.muted{background:var(--ghost-bg);color:var(--muted)}
+
+.acc-ops{display:flex;align-items:center;gap:6px;flex-shrink:0}
+
+.acc-metrics{
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  margin-top:10px;font-size:12.5px;color:var(--muted);
+}
+.metric{display:inline-flex;align-items:baseline;gap:4px}
+.metric b{color:var(--txt);font-weight:700;font-variant-numeric:tabular-nums}
+.delta{
+  font-size:11.5px;font-weight:700;color:var(--ok);
+  background:var(--ok-bg);padding:0 6px;border-radius:999px;
+}
+
+.acc-summary{
+  margin-top:9px;padding-top:9px;border-top:1px dashed var(--line);
+  font-size:12.5px;color:var(--txt-2);line-height:1.55;
+}
+.acc-summary.err{color:var(--bad)}
+.acc-summary.dim{color:var(--muted)}
+
+.rewards{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.reward{
+  display:inline-flex;align-items:center;gap:5px;
+  font-size:11.5px;font-weight:500;padding:3px 9px;border-radius:8px;
+  background:var(--gold-bg);border:1px solid var(--gold-line);color:var(--gold);
+}
+.reward b{font-size:10.5px;font-weight:700;opacity:.85}
+.reward.plain{
+  background:var(--card-sub);border-color:var(--line);color:var(--txt-2);
+}
+
+/* ---------- 更多下拉菜单 ---------- */
+.menu-wrap{position:relative}
+.dropdown{
+  position:absolute;right:0;top:calc(100% + 6px);min-width:162px;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:5px;box-shadow:var(--shadow-lg);z-index:40;
+}
+.dropdown button{
+  width:100%;display:flex;align-items:center;gap:8px;text-align:left;
+  background:transparent;border:0;border-radius:8px;padding:8px 10px;
+  font-size:12.5px;font-weight:500;color:var(--txt-2);cursor:pointer;
+}
+.dropdown button:hover{background:var(--ghost-bg);color:var(--txt)}
+.dropdown button.danger{color:var(--bad)}
+.dropdown button.danger:hover{background:var(--bad-bg)}
+.dropdown hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+
+/* ---------- 任务开关卡片 ---------- */
+.task-card{padding:4px 0}
+.task-row{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:12px 16px;border-bottom:1px solid var(--line);
+}
+.task-row:last-child{border-bottom:0}
+.task-info{min-width:0;flex:1}
+.task-name{
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+  font-size:13.5px;font-weight:600;color:var(--txt);
+}
+.task-tag{
+  font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;
+  background:var(--brand-soft);color:var(--brand);
+}
+.task-tag.ok{background:var(--ok-bg);color:var(--ok)}
+.task-tag.muted{background:var(--ghost-bg);color:var(--muted)}
+.task-desc{font-size:12px;color:var(--muted);margin-top:2px;line-height:1.45}
+
+/* ---------- Switch 开关 ---------- */
+.sw{
+  position:relative;display:inline-flex;align-items:center;gap:9px;
+  cursor:pointer;user-select:none;flex-shrink:0;
+}
+.sw input{position:absolute;opacity:0;width:0;height:0}
+.sw-track{
+  width:42px;height:24px;border-radius:999px;background:var(--line-strong);
+  position:relative;transition:background .18s;flex-shrink:0;
+}
+.sw-track::after{
+  content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;
+  border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22);
+  transition:transform .18s;
+}
+.sw input:checked + .sw-track{background:var(--brand)}
+.sw input:checked + .sw-track::after{transform:translateX(18px)}
+.sw input:disabled + .sw-track{opacity:.5;cursor:not-allowed}
+.sw-text{font-size:13.5px;font-weight:500;color:var(--txt)}
+
+/* ---------- 底部高级设置入口 ---------- */
+.settings-entry{
+  margin-top:16px;width:100%;text-align:left;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:13px 16px;cursor:pointer;box-shadow:var(--shadow);
+  transition:border-color .15s,background .15s;
+}
+.settings-entry:hover{border-color:var(--line-strong);background:var(--card-sub)}
+.settings-entry-l{display:flex;align-items:center;gap:10px;min-width:0}
+.settings-entry-l svg{width:18px;height:18px;color:var(--muted);flex-shrink:0}
+.settings-entry-t{font-size:13.5px;font-weight:600;color:var(--txt)}
+.settings-entry-s{font-size:12px;color:var(--muted);margin-top:1px}
+.settings-entry-r{color:var(--muted);flex-shrink:0}
+
+.foot{
+  margin-top:20px;text-align:center;font-size:11.5px;color:var(--muted);
+  display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;
+}
+.foot a,.foot-link{
+  color:var(--muted);text-decoration:none;background:transparent;border:0;
+  padding:0;font-size:11.5px;cursor:pointer;border-bottom:1px dashed var(--line-strong);
+}
+.foot a:hover,.foot-link:hover{color:var(--brand);border-bottom-color:var(--brand)}
+
+/* ---------- 表单控件 ---------- */
+.field{margin-bottom:13px}
+.field:last-child{margin-bottom:0}
+.field-label{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:12.5px;font-weight:600;color:var(--txt-2);margin-bottom:6px;flex-wrap:wrap;
+}
+.input,select.input,textarea.input{
+  width:100%;border:1px solid var(--line);border-radius:10px;
+  padding:9px 12px;font-size:13px;background:var(--input-bg);color:var(--txt);
+  transition:border-color .15s,box-shadow .15s;
+}
+.input:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
+textarea.input{min-height:92px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55}
+.input-group{position:relative;display:flex;align-items:center}
+.input-group .input{padding-right:38px}
+.eye-btn{
+  position:absolute;right:6px;width:28px;height:28px;border:0;border-radius:7px;
+  background:transparent;color:var(--muted);cursor:pointer;
+  display:flex;align-items:center;justify-content:center;
+}
+.eye-btn:hover{background:var(--ghost-bg);color:var(--txt)}
+.eye-btn svg{width:16px;height:16px}
+.help-text{font-size:12px;color:var(--muted);line-height:1.55;margin-top:6px}
+.inline-msg{
+  margin-top:10px;padding:9px 12px;border-radius:10px;font-size:12.5px;line-height:1.5;
+  border:1px solid var(--line);background:var(--card-sub);color:var(--txt-2);
+}
+.inline-msg.ok{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok)}
+.inline-msg.err{background:var(--bad-bg);border-color:var(--bad-line);color:var(--bad)}
+.inline-msg.warn{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn)}
+
+/* ---------- 抽屉（设置） ---------- */
+.drawer-mask{
+  position:fixed;inset:0;background:rgba(15,23,42,.48);
+  z-index:60;display:flex;justify-content:flex-end;
+  backdrop-filter:blur(2px);
+}
+.drawer{
+  width:min(100vw,440px);height:100%;background:var(--card);
+  border-left:1px solid var(--line);box-shadow:var(--shadow-lg);
+  display:flex;flex-direction:column;
+  animation:slideIn .18s ease-out;
+}
+@keyframes slideIn{from{transform:translateX(28px);opacity:.6}to{transform:none;opacity:1}}
+.drawer-hd{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:15px 18px;border-bottom:1px solid var(--line);flex-shrink:0;
+}
+.drawer-hd h2{font-size:16px;font-weight:700}
+.drawer-bd{padding:16px 18px 28px;overflow-y:auto;flex:1}
+.drawer-sec{padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+.drawer-sec:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+.drawer-sec-title{
+  font-size:13px;font-weight:700;color:var(--txt);margin-bottom:12px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.row-between{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.row-gap{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+details.fold{
+  border:1px solid var(--line);border-radius:12px;background:var(--card-sub);
+  margin-bottom:10px;overflow:hidden;
+}
+details.fold summary{
+  list-style:none;cursor:pointer;padding:11px 13px;font-size:13px;font-weight:600;
+  display:flex;align-items:center;justify-content:space-between;color:var(--txt);
+}
+details.fold summary::-webkit-details-marker{display:none}
+details.fold summary::after{content:"▾";color:var(--muted);transition:transform .15s}
+details.fold[open] summary::after{transform:rotate(180deg)}
+details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);padding-top:11px}
+
+/* ---------- 模态框 ---------- */
+.modal-mask{
+  position:fixed;inset:0;background:rgba(15,23,42,.52);
+  z-index:70;display:flex;align-items:center;justify-content:center;padding:16px;
+  backdrop-filter:blur(2px);
+}
+.modal{
+  width:min(100%,420px);max-height:90vh;background:var(--card);
+  border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow-lg);
+  display:flex;flex-direction:column;overflow:hidden;
+  animation:popIn .16s ease-out;
+}
+.modal.wide{width:min(100%,580px)}
+@keyframes popIn{from{transform:scale(.96);opacity:.6}to{transform:none;opacity:1}}
+.modal-hd{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:15px 18px;border-bottom:1px solid var(--line);flex-shrink:0;
+}
+.modal-hd h3{font-size:15.5px;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modal-bd{padding:18px;overflow-y:auto;flex:1}
+.modal-ft{
+  display:flex;align-items:center;justify-content:flex-end;gap:8px;
+  padding:12px 18px;border-top:1px solid var(--line);flex-shrink:0;
+}
+
+/* ---------- 扫码区 ---------- */
+.seg{
+  display:grid;grid-template-columns:1fr 1fr;gap:4px;
+  background:var(--ghost-bg);padding:4px;border-radius:11px;margin-bottom:16px;
+}
+.seg button{
+  border:0;border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600;
+  background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s;
+}
+.seg button.on{background:var(--card);color:var(--txt);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+
+.qr-stage{display:flex;flex-direction:column;align-items:center;text-align:center}
+.qr-frame{
+  position:relative;width:208px;height:208px;border-radius:16px;
+  background:#ffffff;border:1px solid #e2e8f0;padding:12px;
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 4px 16px rgba(15,23,42,.08);margin-bottom:12px;
+}
+.qr-frame img{width:100%;height:100%;object-fit:contain;display:block;border-radius:6px}
+.qr-overlay{
+  position:absolute;inset:0;border-radius:15px;
+  background:rgba(15,23,42,.76);color:#fff;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:10px;padding:16px;text-align:center;font-size:13px;
+}
+.qr-status{
+  font-size:13.5px;font-weight:600;color:var(--txt);margin-bottom:4px;
+  display:flex;align-items:center;justify-content:center;gap:6px;
+}
+.qr-sub{font-size:12px;color:var(--muted);min-height:18px}
+
+.cand-list{
+  width:100%;display:flex;flex-direction:column;gap:8px;margin:10px 0 4px;text-align:left;
+}
+.cand-item{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--card-sub);
+}
+.cand-name{font-size:13.5px;font-weight:600;color:var(--txt)}
+.cand-uid{font-size:11.5px;color:var(--muted)}
+
+.switch-fallback{
+  margin-top:16px;padding-top:13px;border-top:1px solid var(--line);
+  text-align:center;font-size:12.5px;color:var(--muted);
+}
+
+/* ---------- 日志 & Markdown ---------- */
+.log-viewer{
+  background:var(--log-bg);color:var(--log-txt);
+  border-radius:11px;padding:12px 13px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:11.5px;line-height:1.7;
+  max-height:360px;overflow:auto;white-space:pre-wrap;word-break:break-all;
+}
+.log-viewer .l-ok{color:#4ade80}
+.log-viewer .l-err{color:#f87171}
+.log-viewer .l-warn{color:#fbbf24}
+.log-viewer .l-dim{color:#94a3b8}
+
+.md{font-size:13px;color:var(--txt-2);line-height:1.75}
+.md h1{font-size:17px;font-weight:700;color:var(--txt);margin:0 0 8px}
+.md h2{font-size:14.5px;font-weight:700;color:var(--txt);margin:16px 0 6px;padding-top:12px;border-top:1px solid var(--line)}
+.md h2:first-of-type{border-top:0;padding-top:0;margin-top:4px}
+.md h3{font-size:13.5px;font-weight:600;color:var(--brand);margin:12px 0 4px}
+.md p{margin:5px 0}
+.md ul{margin:5px 0 8px 18px}
+.md li{margin:2px 0}
+.md code{background:var(--ghost-bg);padding:1px 5px;border-radius:5px;font-size:11.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.md blockquote{margin:8px 0;padding:8px 12px;background:var(--warn-bg);border-left:3px solid var(--warn);border-radius:0 8px 8px 0;font-size:12px;color:var(--warn)}
+.md hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+
+/* ---------- Spinner & Toast ---------- */
+.spin{
+  width:15px;height:15px;border-radius:50%;
+  border:2px solid currentColor;border-top-color:transparent;
+  display:inline-block;animation:rot .75s linear infinite;flex-shrink:0;
+}
+.spin.lg{width:28px;height:28px;border-width:3px;color:var(--brand)}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+.toast-wrap{
+  position:fixed;left:50%;bottom:24px;transform:translateX(-50%);
+  z-index:95;pointer-events:none;max-width:92vw;
+}
+.toast{
+  background:#0f172a;color:#fff;padding:10px 18px;border-radius:999px;
+  font-size:13px;font-weight:500;box-shadow:0 8px 26px rgba(0,0,0,.28);
+  opacity:0;transform:translateY(8px);transition:opacity .2s,transform .2s;
+  text-align:center;line-height:1.45;
+}
+.toast.show{opacity:1;transform:none}
+.toast.ok{background:#15803d}
+.toast.err{background:#dc2626}
+.toast.warn{background:#b45309}
+
+/* ---------- 移动端适配 (<= 600px) ---------- */
+@media (max-width:600px){
+  .app{padding:14px 12px 40px}
+  .topbar{gap:8px;margin-bottom:12px}
+  .brand-icon{width:36px;height:36px;border-radius:10px}
+  .brand-title{font-size:15px}
+  .top-actions .btn{padding:7px 10px;font-size:12.5px}
+  .btn-text-desktop{display:none}
+  .alert-banner{flex-direction:column;align-items:stretch;gap:8px}
+  .alert-banner .btn{width:100%}
+  .sec-hd .btn-batch{width:100%;margin-top:4px;padding:10px 14px;font-size:13.5px}
+  .acc-top{flex-direction:column;align-items:stretch;gap:10px}
+  .acc-name{max-width:100%}
+  .acc-ops{width:100%;justify-content:space-between}
+  .acc-ops > .btn:first-child{flex:1}
+  .task-row{padding:11px 13px}
+  .drawer{width:100vw}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 极简顶栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" id="brandIcon">
+        <img src="images/icon_64.png" alt="应用图标" id="brandImg">
+        <svg id="brandSvg" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <path d="M9 15l2 2 4-4"/>
+        </svg>
+      </div>
+      <div class="brand-meta">
+        <div class="brand-title" id="appTitle">WPS 签到助手（第三方）</div>
+        <div class="brand-sub" id="appSubtitle">正在加载状态…</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="btn" id="btnTopAdd" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>扫码<span class="btn-text-desktop">添加</span></span>
+      </button>
+      <button class="btn outline" id="btnTopSettings" type="button" aria-label="打开设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span>设置</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 失效预警横幅 -->
+  <div class="alert-banner" id="expiredBanner" hidden>
+    <div class="alert-banner-tx">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>
+      </svg>
+      <span id="expiredBannerText"></span>
+    </div>
+    <button class="btn sm danger" id="btnBannerReauth" type="button">重新扫码</button>
+  </div>
+
+  <!-- 后台异步签到进度条 -->
+  <div class="job-bar" id="jobBar" hidden>
+    <div class="job-bar-top">
+      <div class="job-bar-title">
+        <span class="spin" aria-hidden="true"></span>
+        <span id="jobBarTitle">正在执行签到任务…</span>
+      </div>
+      <span class="job-bar-meta" id="jobBarMeta"></span>
+    </div>
+    <div class="progress-track">
+      <div class="progress-fill indeterminate" id="jobBarFill" style="width:0%"></div>
+    </div>
+  </div>
+
+  <!-- 首屏账号区 -->
+  <section aria-label="账号列表">
+    <div class="sec-hd first" id="accSecHd" hidden>
+      <div class="sec-title">
+        <span>我的账号</span>
+        <span class="sec-count" id="accCount">0</span>
+      </div>
+      <button class="btn sm btn-batch" id="btnCheckinAll" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        <span id="btnCheckinAllText">一键签到全部</span>
+      </button>
+    </div>
+    <div id="accountContainer">
+      <div class="card empty-card">
+        <div class="empty-ico"><span class="spin lg"></span></div>
+        <p style="margin-bottom:0">正在加载账号数据…</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 每日积分任务开关区 -->
+  <section aria-label="每日积分任务">
+    <div class="sec-hd">
+      <div class="sec-title">
+        <span>每日积分任务</span>
+        <span class="sec-count" id="taskEnabledCount">已开启 4/4</span>
+      </div>
+      <span class="sec-hint">默认推荐全开，切换即自动保存</span>
+    </div>
+    <div class="card task-card" id="taskCard">
+      <div class="task-row">
+        <div class="task-info">
+          <div class="task-name">每日基础签到与日常任务 <span class="task-tag">推荐</span></div>
+          <div class="task-desc">本地加密直连签到，自动完成任务中心可领任务（自动跳过消费、邀请、开会员类）。</div>
+        </div>
+        <label class="sw" aria-label="每日基础签到与日常任务">
+          <input type="checkbox" data-task-key="sign_and_tasks" checked>
+          <span class="sw-track"></span>
+        </label>
+      </div>
+      <div class="task-row">
+        <div class="task-info">
+          <div class="task-name">任务中心免费抽奖 <span class="task-tag">推荐</span></div>
+          <div class="task-desc">完成任务后自动用完免费抽奖次数，绝不消耗个人积分。</div>
+        </div>
+        <label class="sw" aria-label="任务中心免费抽奖">
+          <input type="checkbox" data-task-key="task_lottery" checked>
+          <span class="sw-track"></span>
+        </label>
+      </div>
+      <div class="task-row">
+        <div class="task-info">
+          <div class="task-name">天天领福利 <span class="task-tag ok">福利扩展</span></div>
+          <div class="task-desc">自动参与 7 天碎片打卡、会员试用瓜分报名及独立免费转盘。</div>
+        </div>
+        <label class="sw" aria-label="天天领福利">
+          <input type="checkbox" data-task-key="daily_benefits" checked>
+          <span class="sw-track"></span>
+        </label>
+      </div>
+      <div class="task-row">
+        <div class="task-info">
+          <div class="task-name">WPS 灵犀每日签到 <span class="task-tag muted">AI 智点</span></div>
+          <div class="task-desc">领取 WPS 灵犀每日 AI 智点；活动暂不可用时自动静默跳过。</div>
+        </div>
+        <label class="sw" aria-label="WPS 灵犀每日签到">
+          <input type="checkbox" data-task-key="lingxi_checkin" checked>
+          <span class="sw-track"></span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- 底部折叠入口：更多与高级设置 -->
+  <button class="settings-entry" id="btnBottomSettings" type="button">
+    <div class="settings-entry-l">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+        <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+        <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+        <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+      </svg>
+      <div>
+        <div class="settings-entry-t">更多与高级设置</div>
+        <div class="settings-entry-s" id="settingsSummary">定时签到 · 多通道消息推送 · 失败重试 · 手动导入 · 运行日志</div>
+      </div>
+    </div>
+    <span class="settings-entry-r">›</span>
+  </button>
+
+  <footer class="foot">
+    <span>本地加密直连官方 · 凭据仅存本机(0600)</span>
+    <span>·</span>
+    <span id="footVer">v1.2.0</span>
+    <span>·</span>
+    <button class="foot-link" id="btnFootFeedback" type="button" title="点击复制反馈邮箱">问题反馈：<span id="footEmail">1182248344@qq.com</span></button>
+    <span id="footRepoSep" hidden>·</span>
+    <a id="footRepoLink" href="#" target="_blank" rel="noopener noreferrer" hidden>GitHub 仓库</a>
+  </footer>
+</div>
+
+<!-- ==================== 设置与高级选项抽屉 ==================== -->
+<div class="drawer-mask" id="settingsDrawer" hidden>
+  <aside class="drawer" role="dialog" aria-modal="true" aria-label="设置与高级选项">
+    <div class="drawer-hd">
+      <h2>设置与高级选项</h2>
+      <button class="icon-btn" id="btnCloseSettings" type="button" aria-label="关闭设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="drawer-bd">
+      <!-- 1. 定时自动签到 -->
+      <div class="drawer-sec">
+        <div class="drawer-sec-title"><span>定时自动签到</span></div>
+        <div class="row-between">
+          <label class="sw">
+            <input type="checkbox" id="setAutoSign">
+            <span class="sw-track"></span>
+            <span class="sw-text">开启每日自动签到</span>
+          </label>
+          <input class="input" type="time" id="setAutoTime" value="07:30" style="width:116px">
+        </div>
+        <div class="help-text" id="setNextRunHint">修改后即时保存；系统会在设定时间后附加少量随机错峰延迟执行。</div>
+      </div>
+
+      <!-- 2. 失败重试 -->
+      <div class="drawer-sec">
+        <div class="drawer-sec-title"><span>容错与重试</span></div>
+        <div class="row-between">
+          <span style="font-size:13px;color:var(--txt-2)">网络异常自动重试次数</span>
+          <select class="input" id="setRetryCount" style="width:140px">
+            <option value="0">0 次（不重试）</option>
+            <option value="1">1 次</option>
+            <option value="2">2 次（推荐）</option>
+            <option value="3">3 次</option>
+          </select>
+        </div>
+        <div class="help-text">仅针对临时网络异常退避重试；若 Cookie 失效将立即中止并提醒，不重复打扰接口。</div>
+      </div>
+
+      <!-- 3. 多通道消息推送 -->
+      <div class="drawer-sec">
+        <div class="drawer-sec-title"><span>消息推送通知</span></div>
+        <div class="field">
+          <div class="row-between" style="margin-bottom:10px">
+            <label class="sw">
+              <input type="checkbox" id="setNotifyEnabled">
+              <span class="sw-track"></span>
+              <span class="sw-text">启用推送通知</span>
+            </label>
+          </div>
+          <label class="sw">
+            <input type="checkbox" id="setNotifyOnlyError">
+            <span class="sw-track"></span>
+            <span class="sw-text" style="font-size:12.5px;color:var(--txt-2)">仅签到失败或 Cookie 失效时推送</span>
+          </label>
+        </div>
+
+        <div class="field">
+          <div class="field-label"><span>推送渠道</span></div>
+          <select class="input" id="setNotifyChannel">
+            <option value="wecom">企业微信群机器人</option>
+            <option value="feishu">飞书自定义机器人</option>
+            <option value="dingtalk">钉钉群机器人</option>
+            <option value="bark">Bark（iOS 推送）</option>
+            <option value="pushplus">PushPlus（微信推送）</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <div class="field-label">
+            <span id="notifyTargetLabel">Webhook 地址</span>
+            <div class="row-gap" id="notifyTargetState" hidden>
+              <span class="badge ok" id="notifyTargetMasked">已配置</span>
+              <button class="btn xs danger-soft" id="btnClearTarget" type="button">清空</button>
+            </div>
+          </div>
+          <div class="input-group">
+            <input class="input" type="password" id="setNotifyTarget" autocomplete="off" spellcheck="false" placeholder="">
+            <button class="eye-btn" type="button" data-eye="setNotifyTarget" aria-label="显示或隐藏内容">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+          <div class="help-text" id="notifyChannelGuide"></div>
+        </div>
+
+        <div class="field" id="dingtalkSecretField" hidden>
+          <div class="field-label">
+            <span>钉钉加签密钥（可选）</span>
+            <div class="row-gap" id="dingSecretState" hidden>
+              <span class="badge ok">已配置</span>
+              <button class="btn xs danger-soft" id="btnClearDingSecret" type="button">清空</button>
+            </div>
+          </div>
+          <div class="input-group">
+            <input class="input" type="password" id="setDingSecret" autocomplete="off" spellcheck="false" placeholder="SEC 开头密钥（未开启加签可留空）">
+            <button class="eye-btn" type="button" data-eye="setDingSecret" aria-label="显示或隐藏加签密钥">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="row-gap" style="margin-top:12px">
+          <button class="btn sm" id="btnNotifySaveTest" type="button">保存并测试</button>
+          <button class="btn sm ghost" id="btnNotifySave" type="button">仅保存</button>
+        </div>
+        <div class="inline-msg" id="notifyTestResult" hidden></div>
+      </div>
+
+      <!-- 4. 手动导入 / 运行日志 / 关于 -->
+      <div class="drawer-sec">
+        <details class="fold">
+          <summary>手动导入 cURL / Cookie（兜底）</summary>
+          <div class="fold-bd">
+            <p class="help-text" style="margin-top:0;margin-bottom:10px">如果手机不便扫码或遇到环境风控，可直接粘贴浏览器「复制为 cURL」或含 <code>wps_sid</code> 的 Cookie 完成添加。</p>
+            <button class="btn sm outline" id="btnOpenManualFromSettings" type="button">打开手动导入弹窗</button>
+          </div>
+        </details>
+
+        <details class="fold" id="foldRecentLogs">
+          <summary>运行日志查看器</summary>
+          <div class="fold-bd">
+            <div class="row-gap" style="margin-bottom:8px">
+              <button class="btn xs ghost" id="btnCopyRecentLogs" type="button">复制日志</button>
+              <button class="btn xs ghost" id="btnRefreshRecentLogs" type="button">刷新</button>
+            </div>
+            <div class="log-viewer" id="recentLogsBox">暂无运行日志</div>
+          </div>
+        </details>
+
+        <div class="row-between" style="padding:8px 2px 0">
+          <div style="font-size:12.5px;color:var(--muted)">
+            <b style="color:var(--txt)" id="aboutAppName">WPS 签到助手（第三方）</b>
+            <span id="aboutVer" style="margin-left:6px">v1.2.0</span>
+          </div>
+          <div class="row-gap">
+            <a class="btn xs ghost" id="btnAboutRepo" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none" hidden>GitHub</a>
+            <button class="btn xs ghost" id="btnViewChangelog" type="button">更新摘要</button>
+          </div>
+        </div>
+        <div class="row-between" style="padding:8px 2px 0;font-size:12px;color:var(--muted)">
+          <span>问题反馈：<a id="aboutEmailLink" href="mailto:1182248344@qq.com" style="color:var(--brand);text-decoration:none">1182248344@qq.com</a></span>
+          <button class="btn xs ghost" id="btnCopyEmail" type="button">复制邮箱</button>
+        </div>
+        <div class="help-text" style="padding:0 2px;margin-top:4px">反馈问题时可附上上方「运行日志查看器」复制的日志（已自动脱敏，不含 Cookie 与密钥）。</div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ==================== 扫码添加 / 原地续期弹窗 ==================== -->
+<div class="modal-mask" id="authModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-hd">
+      <h3 id="authModalTitle">扫码添加 WPS 账号</h3>
+      <button class="icon-btn" id="btnCloseAuth" type="button" aria-label="关闭弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-bd">
+      <!-- 扫码视图 -->
+      <div id="authPaneQr">
+        <div class="seg" role="tablist" aria-label="扫码方式">
+          <button type="button" class="on" id="tabQrWps" data-qr-channel="wps_app">手机 WPS App（推荐）</button>
+          <button type="button" id="tabQrWx" data-qr-channel="wechat_mp">微信小程序扫码</button>
+        </div>
+
+        <div class="qr-stage">
+          <div class="qr-frame" id="qrFrame">
+            <img id="qrImg" alt="WPS 登录二维码" hidden>
+            <div id="qrLoading"><span class="spin lg"></span></div>
+            <div class="qr-overlay" id="qrOverlay" hidden>
+              <span id="qrOverlayText">二维码已过期</span>
+              <button class="btn sm" id="btnQrRefresh" type="button">点击刷新二维码</button>
+            </div>
+          </div>
+
+          <div class="qr-status" id="qrStatusText">正在获取二维码…</div>
+          <div class="qr-sub" id="qrSubText"></div>
+
+          <!-- 多账号选择列表 -->
+          <div class="cand-list" id="qrCandList" hidden></div>
+
+          <!-- 风控或错误提示 -->
+          <div class="inline-msg warn" id="qrAlertBox" hidden style="width:100%;text-align:left">
+            <div id="qrAlertText"></div>
+            <div class="row-gap" style="margin-top:8px">
+              <button class="btn xs" id="btnQrAlertManual" type="button">切换手动粘贴兜底</button>
+              <button class="btn xs ghost" id="btnQrAlertRetry" type="button">重试扫码</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field" id="qrLabelField" style="margin-top:14px">
+          <div class="field-label"><span>备注名称（可选）</span></div>
+          <input class="input" type="text" id="qrLabelInput" maxlength="30" placeholder="留空将自动使用账号昵称">
+        </div>
+
+        <div class="switch-fallback">
+          扫码不可用？
+          <button class="btn link" id="btnSwitchToManual" type="button">切换手动粘贴 cURL / Cookie 兜底</button>
+        </div>
+      </div>
+
+      <!-- 手动导入兜底视图 -->
+      <div id="authPaneManual" hidden>
+        <div class="inline-msg" id="manualReauthTip" hidden style="margin-top:0;margin-bottom:12px"></div>
+
+        <div class="field" id="manualLabelField">
+          <div class="field-label"><span>备注名称（可选）</span></div>
+          <input class="input" type="text" id="manualLabelInput" maxlength="30" placeholder="例如：我的主账号（留空自动命名）">
+        </div>
+
+        <div class="field">
+          <div class="field-label"><span>cURL 命令或 Cookie 内容</span></div>
+          <textarea class="input" id="manualCookieInput" placeholder="直接粘贴浏览器「复制为 cURL (bash)」整段，或任意 WPS 页面含 wps_sid 的 Cookie / JSON 字典…"></textarea>
+        </div>
+
+        <details class="fold" style="margin-top:10px">
+          <summary>3 步获取 cURL / Cookie 指引</summary>
+          <div class="fold-bd" style="font-size:12px;color:var(--txt-2);line-height:1.7">
+            <div><b>1.</b> 电脑浏览器登录任意 WPS 网页（如 <code>kdocs.cn</code> 或 <code>account.wps.cn</code>）。</div>
+            <div><b>2.</b> 按 <b>F12</b> 打开开发者工具 → 切换到 <b>网络（Network）</b> → 刷新页面。</div>
+            <div><b>3.</b> 右键任意请求 → <b>复制</b> → <b>复制为 cURL (bash)</b>，整段粘贴到上方框内即可（后端自动提取 <code>wps_sid</code> 并补齐所需字段）。</div>
+          </div>
+        </details>
+
+        <div class="inline-msg err" id="manualErrBox" hidden></div>
+
+        <div class="row-between" style="margin-top:14px">
+          <button class="btn link" id="btnSwitchToQr" type="button">← 返回扫码登录</button>
+          <button class="btn" id="btnManualSubmit" type="button">确认导入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 改名弹窗 ==================== -->
+<div class="modal-mask" id="renameModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+    <div class="modal-hd">
+      <h3 id="renameModalTitle">修改账号备注</h3>
+      <button class="icon-btn" id="btnCloseRename" type="button" aria-label="关闭弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-bd">
+      <div class="field">
+        <div class="field-label"><span>新备注名称</span></div>
+        <input class="input" type="text" id="renameInput" maxlength="30" placeholder="请输入备注名称（最多 30 字）">
+      </div>
+      <div class="inline-msg err" id="renameErr" hidden></div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn ghost sm" id="btnRenameCancel" type="button">取消</button>
+      <button class="btn sm" id="btnRenameOk" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 日志 / 更新摘要弹窗 ==================== -->
+<div class="modal-mask" id="textModal" hidden>
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="textModalTitle">
+    <div class="modal-hd">
+      <h3 id="textModalTitle">查看详情</h3>
+      <button class="icon-btn" id="btnCloseTextModal" type="button" aria-label="关闭弹窗">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-bd" id="textModalBody"></div>
+    <div class="modal-ft">
+      <button class="btn ghost sm" id="btnTextModalCopy" type="button" hidden>复制内容</button>
+      <button class="btn sm" id="btnTextModalDone" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 轻量确认弹窗（替代原生 confirm） ==================== -->
+<div class="modal-mask" id="confirmModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-hd">
+      <h3 id="confirmTitle">请确认</h3>
+      <button class="icon-btn" id="btnCloseConfirm" type="button" aria-label="关闭">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-bd">
+      <p id="confirmDesc" style="font-size:13.5px;color:var(--txt-2);line-height:1.65"></p>
+    </div>
+    <div class="modal-ft">
+      <button class="btn ghost sm" id="btnConfirmCancel" type="button">取消</button>
+      <button class="btn danger sm" id="btnConfirmOk" type="button">确认</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" aria-live="polite"><div class="toast" id="toastEl"></div></div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ==================== 常量与状态 ==================== */
+  var DEFAULT_TASKS = {
+    sign_and_tasks: true,
+    task_lottery: true,
+    daily_benefits: true,
+    lingxi_checkin: true
+  };
+
+  var CHANNEL_META = {
+    wecom: {
+      label: "企业微信 Webhook 地址或 Key",
+      placeholder: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=… 或仅填 Key",
+      guide: "企业微信群 → 群机器人 → 添加机器人，复制 Webhook 地址（支持直接填 key）。"
+    },
+    feishu: {
+      label: "飞书机器人 Webhook 地址",
+      placeholder: "https://open.feishu.cn/open-apis/bot/v2/hook/…",
+      guide: "飞书群 → 设置 → 群机器人 → 添加自定义机器人，复制 Webhook 地址。"
+    },
+    dingtalk: {
+      label: "钉钉机器人 Webhook 地址",
+      placeholder: "https://oapi.dingtalk.com/robot/send?access_token=…",
+      guide: "钉钉群 → 智能群助手 → 添加自定义机器人；如勾选「加签」，请在下方填入 SEC 密钥。"
+    },
+    bark: {
+      label: "Bark 推送地址",
+      placeholder: "https://api.day.app/你的DeviceKey",
+      guide: "打开 iOS Bark App 复制专属推送地址（仅支持公网 HTTPS，禁止内网地址）。"
+    },
+    pushplus: {
+      label: "PushPlus Token",
+      placeholder: "粘贴 PushPlus Token",
+      guide: "登录 pushplus.plus 获取一对一微信推送 Token。"
+    }
+  };
+
+  var REWARD_TYPE_LABELS = {
+    integral: "积分",
+    coupon: "优惠券",
+    physical: "实物",
+    lottery: "抽奖",
+    vip: "会员",
+    member: "会员",
+    docer: "稻壳",
+    thanks: "参与"
+  };
+
+  var STATE = {
+    version: "1.2.0",
+    app_name: "WPS 签到助手（第三方）",
+    feedback_email: "1182248344@qq.com",
+    repo_url: "",
+    today: "",
+    auto_sign: true,
+    auto_time: "07:30",
+    next_run_text: "",
+    tasks_config: Object.assign({}, DEFAULT_TASKS),
+    notify: {
+      channel: "wecom",
+      enabled: false,
+      only_on_error: false,
+      target_configured: false,
+      target_masked: "",
+      dingtalk_secret_configured: false
+    },
+    retry_count: 2,
+    running_job: null,
+    accounts: [],
+    recent_logs: []
+  };
+
+  var activeOps = {};          // 使用 delete 清理，避免残留假值键
+  var activeJobId = null;      // 当前跟踪的异步签到任务 ID
+  var statePollTimer = null;
+  var drawerOpen = false;
+  var openMenuAccId = null;
+  var confirmCallback = null;
+  var copyModalText = "";
+
+  // 扫码 / 导入弹窗状态
+  var authCtx = {
+    open: false,
+    mode: "add",               // "add" | "reauth"
+    tab: "qr",                 // "qr" | "manual"
+    channel: "wps_app",        // "wps_app" | "wechat_mp"
+    accountId: "",
+    accountLabel: "",
+    sid: "",
+    pollTimer: null,
+    countdownTimer: null,
+    expireAt: 0,
+    polling: false
+  };
+
+  var renameTargetId = "";
+
+  /* ==================== 工具函数 ==================== */
+  function $(id){ return document.getElementById(id); }
+
+  function esc(v){
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function(ch){
+      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch];
+    });
+  }
+
+  var toastTimer = null;
+  function toast(msg, kind){
+    var el = $("toastEl");
+    el.textContent = String(msg || "");
+    el.className = "toast show" + (kind ? " " + kind : "");
+    if(toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ el.className = "toast"; }, 2800);
+  }
+
+  function apiRequest(method, url, body){
+    var opts = { method: method, headers: {} };
+    if(method !== "GET" && method !== "HEAD"){
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body == null ? {} : body);
+    }
+    return fetch(url, opts).then(function(res){
+      return res.text().then(function(txt){
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : {}; }
+        catch(e){ data = { ok: false, msg: txt ? txt.slice(0, 180) : ("HTTP " + res.status) }; }
+        if(typeof data !== "object" || data === null) data = { ok: res.ok, data: data };
+        if(typeof data.ok === "undefined") data.ok = res.ok;
+        data._status = res.status;
+        return data;
+      });
+    }).catch(function(err){
+      return { ok: false, msg: "网络请求失败：" + (err && err.message ? err.message : "请检查服务连接") };
+    });
+  }
+
+  function copyText(text){
+    var str = String(text || "");
+    if(!str){ toast("没有可复制的内容", "warn"); return; }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(str).then(function(){
+        toast("已复制到剪贴板", "ok");
+      }, function(){ fallbackCopy(str); });
+    } else {
+      fallbackCopy(str);
+    }
+  }
+
+  function fallbackCopy(str){
+    var ta = document.createElement("textarea");
+    ta.value = str;
+    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand("copy");
+      toast("已复制到剪贴板", "ok");
+    } catch(e){
+      toast("复制失败，请手动选择复制", "err");
+    }
+    document.body.removeChild(ta);
+  }
+
+  function formatLogLine(line){
+    var s = typeof line === "string" ? line : (line && typeof line === "object"
+      ? ((line.time ? "[" + line.time + "] " : "") + (line.msg || line.message || JSON.stringify(line)))
+      : String(line || ""));
+    var cls = "";
+    if(/失败|异常|错误|失效|超时|风控|拦截/.test(s)) cls = "l-err";
+    else if(/跳过|未开启|暂不可用|等待|正在/.test(s)) cls = "l-dim";
+    else if(/抽奖|奖品|会员|稻壳|智点|碎片/.test(s)) cls = "l-warn";
+    else if(/成功|已签|到账|完成|有效/.test(s)) cls = "l-ok";
+    return '<div class="' + cls + '">' + esc(s) + '</div>';
+  }
+
+  function renderLogLines(lines){
+    if(!lines || !lines.length) return '<div class="l-dim">暂无日志记录</div>';
+    return lines.map(formatLogLine).join("");
+  }
+
+  function logsToPlain(lines){
+    return (lines || []).map(function(line){
+      if(typeof line === "string") return line;
+      if(line && typeof line === "object"){
+        return (line.time ? "[" + line.time + "] " : "") + (line.msg || line.message || JSON.stringify(line));
+      }
+      return String(line || "");
+    }).join("\n");
+  }
+
+  function mdToSafeHtml(md){
+    var lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+    var out = [], i = 0;
+    function inline(t){
+      var s = esc(t);
+      s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+      return s;
+    }
+    while(i < lines.length){
+      var l = lines[i];
+      if(/^\s*$/.test(l)){ i++; continue; }
+      if(/^#\s+/.test(l)){ out.push("<h1>" + inline(l.replace(/^#\s+/, "")) + "</h1>"); i++; continue; }
+      if(/^##\s+/.test(l)){ out.push("<h2>" + inline(l.replace(/^##\s+/, "")) + "</h2>"); i++; continue; }
+      if(/^###\s+/.test(l)){ out.push("<h3>" + inline(l.replace(/^###\s+/, "")) + "</h3>"); i++; continue; }
+      if(/^---+\s*$/.test(l)){ out.push("<hr>"); i++; continue; }
+      if(/^>\s?/.test(l)){ out.push("<blockquote>" + inline(l.replace(/^>\s?/, "")) + "</blockquote>"); i++; continue; }
+      if(/^\s*[-*]\s+/.test(l)){
+        var items = [];
+        while(i < lines.length && /^\s*[-*]\s+/.test(lines[i])){
+          items.push("<li>" + inline(lines[i].replace(/^\s*[-*]\s+/, "")) + "</li>");
+          i++;
+        }
+        out.push("<ul>" + items.join("") + "</ul>");
+        continue;
+      }
+      out.push("<p>" + inline(l) + "</p>");
+      i++;
+    }
+    return '<div class="md">' + (out.join("") || "<p>暂无更新日志</p>") + "</div>";
+  }
+
+  function isAccountExpired(a){
+    return a.valid === false || a.last_sign_status === "auth_failed";
+  }
+
+  function findAccountById(id){
+    var accs = STATE.accounts || [];
+    for(var i = 0; i < accs.length; i++){
+      if(accs[i].id === id) return accs[i];
+    }
+    return null;
+  }
+
+  function hasActiveWork(){
+    if(activeJobId) return true;
+    if(STATE.running_job && STATE.running_job.status === "running") return true;
+    if(Object.keys(activeOps).length > 0) return true;
+    var accs = STATE.accounts || [];
+    for(var i = 0; i < accs.length; i++){
+      if(accs[i].running) return true;
+    }
+    return false;
+  }
+
+  function parseJobProgress(job){
+    if(!job) return { text: "正在执行签到任务…", meta: "", percent: null };
+    var p = job.progress;
+    var text = "正在执行签到任务…";
+    var meta = "";
+    var percent = null;
+    if(typeof p === "string" && p.trim()){
+      text = p.trim();
+    } else if(typeof p === "number" && !isNaN(p)){
+      percent = Math.max(0, Math.min(100, Math.round(p)));
+      meta = percent + "%";
+    } else if(p && typeof p === "object"){
+      if(p.message || p.msg || p.text) text = String(p.message || p.msg || p.text);
+      else if(p.current_label || p.current) text = "正在签到：" + String(p.current_label || p.current);
+      if(typeof p.percent === "number") percent = Math.max(0, Math.min(100, Math.round(p.percent)));
+      else if(typeof p.done === "number" && typeof p.total === "number" && p.total > 0){
+        percent = Math.max(0, Math.min(100, Math.round((p.done / p.total) * 100)));
+      }
+      if(typeof p.done === "number" && typeof p.total === "number"){
+        meta = p.done + "/" + p.total + (percent != null ? " (" + percent + "%)" : "");
+      } else if(percent != null){
+        meta = percent + "%";
+      }
+    }
+    if(!meta && Array.isArray(job.account_ids) && job.account_ids.length){
+      meta = "共 " + job.account_ids.length + " 个账号";
+    }
+    return { text: text, meta: meta, percent: percent };
+  }
+
+  /* ==================== 主界面渲染 ==================== */
+  function renderTopbar(){
+    var appName = STATE.app_name || "WPS 签到助手（第三方）";
+    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.0";
+    $("appTitle").textContent = appName;
+    $("aboutAppName").textContent = appName;
+    $("aboutVer").textContent = ver;
+    $("footVer").textContent = ver;
+    document.title = appName;
+
+    var email = STATE.feedback_email || "1182248344@qq.com";
+    $("footEmail").textContent = email;
+    $("aboutEmailLink").textContent = email;
+    $("aboutEmailLink").setAttribute("href", "mailto:" + email);
+
+    var repo = String(STATE.repo_url || "").trim();
+    var validRepo = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/.test(repo);
+    $("footRepoSep").hidden = !validRepo;
+    $("footRepoLink").hidden = !validRepo;
+    $("btnAboutRepo").hidden = !validRepo;
+    if(validRepo){
+      $("footRepoLink").setAttribute("href", repo);
+      $("btnAboutRepo").setAttribute("href", repo);
+    }
+
+    var accs = STATE.accounts || [];
+    var expiredCount = accs.filter(isAccountExpired).length;
+    var unsignedCount = accs.filter(function(a){ return !a.today_signed && !isAccountExpired(a); }).length;
+
+    var parts = [];
+    if(STATE.auto_sign){
+      parts.push("每天 " + (STATE.auto_time || "07:30") + " 自动签到");
+    } else {
+      parts.push("自动签到已关闭");
+    }
+    if(!accs.length){
+      parts.push("尚未添加账号");
+    } else if(expiredCount > 0){
+      parts.push(accs.length + " 个账号（" + expiredCount + " 个失效待续期）");
+    } else if(unsignedCount > 0){
+      parts.push(accs.length + " 个账号正常 · " + unsignedCount + " 个今日待签");
+    } else {
+      parts.push(accs.length + " 个账号今日已全部完成");
+    }
+    $("appSubtitle").textContent = parts.join(" · ");
+
+    var notifyText = (STATE.notify && STATE.notify.enabled)
+      ? ("推送已开(" + (STATE.notify.channel || "wecom") + ")")
+      : "推送未开启";
+    $("settingsSummary").textContent =
+      (STATE.auto_sign ? ("每日 " + (STATE.auto_time || "07:30") + " 自动签") : "自动签到未开") +
+      " · " + notifyText + " · 失败重试 " + (STATE.retry_count != null ? STATE.retry_count : 2) + " 次";
+  }
+
+  function renderExpiredBanner(){
+    var expired = (STATE.accounts || []).filter(isAccountExpired);
+    var banner = $("expiredBanner");
+    if(!expired.length){
+      banner.hidden = true;
+      return;
+    }
+    banner.hidden = false;
+    var first = expired[0];
+    if(expired.length === 1){
+      $("expiredBannerText").textContent =
+        "「" + (first.label || first.nickname || "账号") + "」登录已失效，重新扫码即可恢复（保留历史记录）";
+    } else {
+      $("expiredBannerText").textContent =
+        "有 " + expired.length + " 个账号登录已失效（含「" + (first.label || "账号") + "」），请重新扫码恢复";
+    }
+    $("btnBannerReauth").setAttribute("data-reauth-id", first.id || "");
+  }
+
+  function renderJobBar(){
+    var job = STATE.running_job;
+    var bar = $("jobBar");
+    if(!job || job.status !== "running"){
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    var info = parseJobProgress(job);
+    $("jobBarTitle").textContent = info.text;
+    $("jobBarMeta").textContent = info.meta;
+    var fill = $("jobBarFill");
+    if(info.percent != null && info.percent > 0){
+      fill.classList.remove("indeterminate");
+      fill.style.width = info.percent + "%";
+    } else {
+      fill.classList.add("indeterminate");
+      fill.style.width = "0%";
+    }
+  }
+
+  function renderRewardChip(r){
+    if(typeof r === "string"){
+      var isPlainStr = /积分|谢谢参与|参与/.test(r);
+      return '<span class="reward' + (isPlainStr ? " plain" : "") + '">' + esc(r) + "</span>";
+    }
+    var name = (r && (r.name || r.reward_name || r.title)) || "奖品";
+    var typeKey = String((r && (r.type || r.reward_type)) || "").toLowerCase();
+    var typeLabel = REWARD_TYPE_LABELS[typeKey] || "";
+    var count = Number(r && r.count) || 1;
+    var plain = typeKey === "integral" || typeKey === "thanks" || /积分|谢谢参与/.test(name);
+    return '<span class="reward' + (plain ? " plain" : "") + '">' +
+      esc(name) +
+      (typeLabel ? " <b>" + esc(typeLabel) + "</b>" : "") +
+      (count > 1 ? " ×" + esc(count) : "") +
+      "</span>";
+  }
+
+  function renderAccounts(){
+    var accs = STATE.accounts || [];
+    var container = $("accountContainer");
+    var secHd = $("accSecHd");
+
+    if(!accs.length){
+      secHd.hidden = true;
+      container.innerHTML =
+        '<div class="card empty-card">' +
+          '<div class="empty-ico">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+              '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>' +
+              '<rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM19 19h2v2h-2zM14 20h3"/>' +
+            '</svg>' +
+          '</div>' +
+          '<h2>还没有添加 WPS 账号</h2>' +
+          '<p>用手机 WPS 或微信扫一扫，即可每日自动完成签到、日常任务与免费福利；凭据仅保存在本机 NAS。</p>' +
+          '<div class="empty-actions">' +
+            '<button class="btn lg" type="button" data-act="open-qr-add">手机扫码添加账号</button>' +
+            '<button class="btn link" type="button" data-act="open-manual-add">或手动粘贴 cURL / Cookie 导入</button>' +
+          '</div>' +
+        '</div>';
+      return;
+    }
+
+    secHd.hidden = false;
+    $("accCount").textContent = String(accs.length);
+
+    var jobRunning = !!(STATE.running_job && STATE.running_job.status === "running") || !!activeOps.all;
+    var pendingCount = accs.filter(function(a){ return !a.today_signed && !isAccountExpired(a); }).length;
+    var batchBtn = $("btnCheckinAll");
+    batchBtn.disabled = jobRunning;
+    if(jobRunning){
+      $("btnCheckinAllText").textContent = "签到执行中…";
+    } else if(pendingCount > 0){
+      $("btnCheckinAllText").textContent = "一键签到全部 (" + pendingCount + "/" + accs.length + " 待签)";
+    } else {
+      $("btnCheckinAllText").textContent = "一键签到全部";
+    }
+
+    var html = '<div class="acc-list">';
+    for(var i = 0; i < accs.length; i++){
+      var a = accs[i];
+      var aid = String(a.id || "");
+      var expired = isAccountExpired(a);
+      var running = !!a.running || !!activeOps["sign:" + aid] || !!activeOps["check:" + aid];
+      var signed = !!a.today_signed;
+      var transientErr = a.last_sign_status === "transient_error";
+      var menuOpen = openMenuAccId === aid;
+
+      var dotCls = running ? "run" : (expired ? "bad" : (transientErr || a.valid == null ? "warn" : "ok"));
+      var displayName = a.label || a.nickname || ("账号 " + (i + 1));
+      var showNick = a.nickname && a.nickname !== displayName;
+
+      var badges = "";
+      if(running){
+        badges += '<span class="badge run">执行中…</span>';
+      } else if(expired){
+        badges += '<span class="badge bad">Cookie 已失效</span>';
+      } else if(signed){
+        badges += '<span class="badge ok">今日已签 ✓</span>';
+      } else {
+        badges += '<span class="badge muted">今日未签</span>';
+      }
+      if(!expired && !running && transientErr && !signed){
+        badges += '<span class="badge warn">上次网络异常</span>';
+      } else if(!expired && !running && a.valid == null){
+        badges += '<span class="badge warn">待检测</span>';
+      }
+
+      var primaryBtn = expired
+        ? '<button class="btn sm danger" type="button" data-act="reauth-qr" data-id="' + esc(aid) + '"' + (running ? " disabled" : "") + '>重新扫码</button>'
+        : '<button class="btn sm" type="button" data-act="sign-one" data-id="' + esc(aid) + '"' + (running ? " disabled" : "") + '>' +
+            (running ? '<span class="spin"></span><span>执行中</span>' : (signed ? "再签一次" : "立即签到")) +
+          '</button>';
+
+      var metrics = [];
+      var intVal = a.last_integral != null ? esc(a.last_integral) : "—";
+      var deltaHtml = (typeof a.last_delta === "number" && a.last_delta > 0)
+        ? ' <span class="delta">+' + esc(a.last_delta) + "</span>" : "";
+      metrics.push('<span class="metric">积分 <b>' + intVal + "</b>" + deltaHtml + "</span>");
+      if(a.days != null && Number(a.days) > 0){
+        metrics.push('<span class="metric">连续 <b>' + esc(a.days) + "</b> 天</span>");
+      }
+      if(a.lingxi_credits != null){
+        metrics.push('<span class="metric">灵犀智点 <b>' + esc(a.lingxi_credits) + "</b></span>");
+      }
+      if(a.last_sign_date){
+        var timeTxt = a.last_sign_date + (a.last_sign_time ? " " + a.last_sign_time : "");
+        metrics.push('<span class="metric">上次签到 <b>' + esc(timeTxt) + "</b></span>");
+      }
+      if(a.uid){
+        metrics.push('<span class="metric">UID <b>' + esc(a.uid) + "</b></span>");
+      }
+
+      var summaryHtml = "";
+      if(expired && a.valid_reason){
+        summaryHtml = '<div class="acc-summary err">' + esc(a.valid_reason) + "</div>";
+      } else if(a.last_summary){
+        summaryHtml = '<div class="acc-summary' + (transientErr ? " err" : "") + '">' + esc(a.last_summary) + "</div>";
+      } else if(a.last_check){
+        summaryHtml = '<div class="acc-summary dim">最近检测正常（' + esc(a.last_check) + "），尚未执行签到</div>";
+      }
+
+      var rewardsHtml = "";
+      if(Array.isArray(a.last_rewards) && a.last_rewards.length){
+        rewardsHtml = '<div class="rewards">' + a.last_rewards.map(renderRewardChip).join("") + "</div>";
+      }
+
+      html +=
+        '<article class="acc-card' + (expired ? " expired" : "") + (menuOpen ? " menu-open" : "") + '" data-acc-card="' + esc(aid) + '">' +
+          '<div class="acc-top">' +
+            '<div class="acc-id-wrap">' +
+              '<span class="dot ' + dotCls + '" aria-hidden="true"></span>' +
+              '<span class="acc-name" title="' + esc(displayName) + '">' + esc(displayName) + "</span>" +
+              (showNick ? '<span class="acc-nick" title="' + esc(a.nickname) + '">(' + esc(a.nickname) + ")</span>" : "") +
+              '<div class="acc-badges">' + badges + "</div>" +
+            "</div>" +
+            '<div class="acc-ops">' +
+              primaryBtn +
+              '<div class="menu-wrap">' +
+                '<button class="btn sm ghost" type="button" data-act="toggle-menu" data-id="' + esc(aid) + '" aria-expanded="' + (menuOpen ? "true" : "false") + '">更多 ▾</button>' +
+                '<div class="dropdown"' + (menuOpen ? "" : " hidden") + '>' +
+                  '<button type="button" data-act="reauth-qr" data-id="' + esc(aid) + '">重新扫码续期</button>' +
+                  '<button type="button" data-act="reauth-manual" data-id="' + esc(aid) + '">手动更新 Cookie</button>' +
+                  '<button type="button" data-act="rename" data-id="' + esc(aid) + '">修改备注名</button>' +
+                  '<button type="button" data-act="check-one" data-id="' + esc(aid) + '">检测有效性</button>' +
+                  '<button type="button" data-act="view-logs" data-id="' + esc(aid) + '">查看本次日志</button>' +
+                  '<hr>' +
+                  '<button type="button" class="danger" data-act="delete-acc" data-id="' + esc(aid) + '">删除账号</button>' +
+                "</div>" +
+              "</div>" +
+            "</div>" +
+          "</div>" +
+          '<div class="acc-metrics">' + metrics.join("") + "</div>" +
+          summaryHtml +
+          rewardsHtml +
+        "</article>";
+    }
+    html += "</div>";
+    container.innerHTML = html;
+  }
+
+  function renderTasks(){
+    var cfg = Object.assign({}, DEFAULT_TASKS, STATE.tasks_config || {});
+    var keys = Object.keys(DEFAULT_TASKS);
+    var enabled = 0;
+    keys.forEach(function(k){
+      var on = !!cfg[k];
+      if(on) enabled++;
+      var input = document.querySelector('#taskCard input[data-task-key="' + k + '"]');
+      if(input && !activeOps["task:" + k]){
+        input.checked = on;
+      }
+    });
+    $("taskEnabledCount").textContent = "已开启 " + enabled + "/" + keys.length;
+  }
+
+  function renderRecentLogs(){
+    $("recentLogsBox").innerHTML = renderLogLines(STATE.recent_logs || []);
+  }
+
+  function renderAll(){
+    renderTopbar();
+    renderExpiredBanner();
+    renderJobBar();
+    renderAccounts();
+    renderTasks();
+    renderRecentLogs();
+  }
+
+  /* ==================== 设置抽屉（绝不被轮询覆写） ==================== */
+  function updateNotifyChannelUI(){
+    var ch = $("setNotifyChannel").value || "wecom";
+    var meta = CHANNEL_META[ch] || CHANNEL_META.wecom;
+    var n = STATE.notify || {};
+    var sameAsSaved = (n.channel || "wecom") === ch;
+    var configured = sameAsSaved && !!n.target_configured;
+
+    $("notifyTargetLabel").textContent = meta.label;
+    $("notifyChannelGuide").textContent = meta.guide;
+    $("notifyTargetState").hidden = !configured;
+    if(configured){
+      $("notifyTargetMasked").textContent = n.target_masked ? ("已配置 " + n.target_masked) : "已配置";
+      $("setNotifyTarget").placeholder = "已保存（留空保持不变，输入新值则覆盖）";
+    } else {
+      $("setNotifyTarget").placeholder = meta.placeholder;
+    }
+
+    var isDing = ch === "dingtalk";
+    $("dingtalkSecretField").hidden = !isDing;
+    if(isDing){
+      var secConf = !!n.dingtalk_secret_configured;
+      $("dingSecretState").hidden = !secConf;
+      $("setDingSecret").placeholder = secConf
+        ? "已保存加签密钥（留空保持不变，输入新值则覆盖）"
+        : "SEC 开头密钥（未开启加签可留空）";
+    }
+  }
+
+  function hydrateSettingsDrawer(){
+    $("setAutoSign").checked = !!STATE.auto_sign;
+    $("setAutoTime").value = STATE.auto_time || "07:30";
+    $("setNextRunHint").textContent = STATE.next_run_text
+      ? (STATE.next_run_text + "（修改后即时生效，含随机错峰延迟）")
+      : "修改后即时保存；系统会在设定时间后附加少量随机错峰延迟执行。";
+
+    var rc = STATE.retry_count != null ? String(STATE.retry_count) : "2";
+    var retrySel = $("setRetryCount");
+    var hasOpt = false;
+    for(var i = 0; i < retrySel.options.length; i++){
+      if(retrySel.options[i].value === rc){ hasOpt = true; break; }
+    }
+    retrySel.value = hasOpt ? rc : "2";
+
+    var n = STATE.notify || {};
+    $("setNotifyEnabled").checked = !!n.enabled;
+    $("setNotifyOnlyError").checked = !!n.only_on_error;
+    $("setNotifyChannel").value = n.channel || "wecom";
+    $("setNotifyTarget").value = "";
+    $("setNotifyTarget").type = "password";
+    $("setDingSecret").value = "";
+    $("setDingSecret").type = "password";
+    $("notifyTestResult").hidden = true;
+    updateNotifyChannelUI();
+    renderRecentLogs();
+  }
+
+  function openSettingsDrawer(){
+    drawerOpen = true;
+    openMenuAccId = null;
+    hydrateSettingsDrawer();
+    $("settingsDrawer").hidden = false;
+  }
+
+  function closeSettingsDrawer(){
+    drawerOpen = false;
+    $("settingsDrawer").hidden = true;
+  }
+
+  function saveAutoSettings(){
+    var payload = {
+      auto_sign: $("setAutoSign").checked,
+      auto_time: $("setAutoTime").value || "07:30"
+    };
+    apiRequest("POST", "/api/settings", payload).then(function(d){
+      if(!d.ok){
+        toast(d.msg || "保存自动签到设置失败", "err");
+        return;
+      }
+      STATE.auto_sign = payload.auto_sign;
+      STATE.auto_time = payload.auto_time;
+      if(d.next_run_text) STATE.next_run_text = d.next_run_text;
+      renderTopbar();
+      fetchState().then(function(){
+        $("setNextRunHint").textContent = STATE.next_run_text
+          ? (STATE.next_run_text + "（修改后即时生效，含随机错峰延迟）")
+          : "已即时保存，系统会在设定时间后附加少量随机错峰延迟执行。";
+      });
+      toast(payload.auto_sign ? ("已开启每日 " + payload.auto_time + " 自动签到") : "已关闭每日自动签到", "ok");
+    });
+  }
+
+  function saveRetrySettings(){
+    var rc = parseInt($("setRetryCount").value, 10);
+    if(isNaN(rc) || rc < 0) rc = 2;
+    apiRequest("POST", "/api/settings", { retry_count: rc }).then(function(d){
+      if(!d.ok){ toast(d.msg || "保存失败", "err"); return; }
+      STATE.retry_count = rc;
+      renderTopbar();
+      toast("重试次数已保存", "ok");
+    });
+  }
+
+  function buildNotifyPayload(){
+    var ch = $("setNotifyChannel").value || "wecom";
+    var targetVal = $("setNotifyTarget").value.trim();
+    var secretVal = $("setDingSecret").value.trim();
+    var notify = {
+      channel: ch,
+      enabled: $("setNotifyEnabled").checked,
+      only_on_error: $("setNotifyOnlyError").checked
+    };
+    // 三态语义：留空不传 target（保留原值），输入新值才覆盖
+    if(targetVal) notify.target = targetVal;
+    if(ch === "dingtalk" && secretVal) notify.dingtalk_secret = secretVal;
+    return notify;
+  }
+
+  function saveNotifySettings(andTest){
+    var btnSave = $("btnNotifySave");
+    var btnTest = $("btnNotifySaveTest");
+    var resBox = $("notifyTestResult");
+    var notify = buildNotifyPayload();
+    var rawTarget = $("setNotifyTarget").value.trim();
+    var rawSecret = $("setDingSecret").value.trim();
+
+    btnSave.disabled = true;
+    btnTest.disabled = true;
+    resBox.hidden = true;
+
+    apiRequest("POST", "/api/settings", { notify: notify }).then(function(d){
+      if(!d.ok){
+        btnSave.disabled = false;
+        btnTest.disabled = false;
+        resBox.className = "inline-msg err";
+        resBox.textContent = d.msg || "保存推送配置失败";
+        resBox.hidden = false;
+        toast(d.msg || "保存失败", "err");
+        return;
+      }
+      // 保存成功后同步最新脱敏态
+      return fetchState().then(function(){
+        $("setNotifyTarget").value = "";
+        $("setDingSecret").value = "";
+        updateNotifyChannelUI();
+        if(!andTest){
+          btnSave.disabled = false;
+          btnTest.disabled = false;
+          resBox.className = "inline-msg ok";
+          resBox.textContent = "推送设置已保存。";
+          resBox.hidden = false;
+          toast("推送设置已保存", "ok");
+          return;
+        }
+        var testBody = { channel: notify.channel };
+        if(rawTarget) testBody.target = rawTarget;
+        if(notify.channel === "dingtalk" && rawSecret) testBody.dingtalk_secret = rawSecret;
+        return apiRequest("POST", "/api/notify/test", testBody).then(function(td){
+          btnSave.disabled = false;
+          btnTest.disabled = false;
+          resBox.className = "inline-msg " + (td.ok ? "ok" : "err");
+          resBox.textContent = td.msg || (td.ok ? "测试消息已发送，请查收。" : "测试推送失败，请检查配置。");
+          resBox.hidden = false;
+          toast(td.ok ? "保存成功，测试消息已发送" : (td.msg || "测试推送失败"), td.ok ? "ok" : "err");
+        });
+      });
+    });
+  }
+
+  function onNotifySwitchChange(){
+    var ch = $("setNotifyChannel").value || "wecom";
+    var enabled = $("setNotifyEnabled").checked;
+    var onlyErr = $("setNotifyOnlyError").checked;
+    var draftTarget = $("setNotifyTarget").value.trim();
+    var draftSecret = $("setDingSecret").value.trim();
+    var saved = STATE.notify || {};
+    var hasTarget = draftTarget !== "" || ((saved.channel || "wecom") === ch && !!saved.target_configured);
+    var resBox = $("notifyTestResult");
+
+    if(enabled && !hasTarget){
+      resBox.className = "inline-msg warn";
+      resBox.textContent = "请先在下方填写推送地址/密钥，再点击「保存并测试」。";
+      resBox.hidden = false;
+      setTimeout(function(){ $("setNotifyTarget").focus(); }, 20);
+      return;
+    }
+    if(draftTarget || draftSecret){
+      return;
+    }
+    apiRequest("POST", "/api/settings", {
+      notify: { channel: ch, enabled: enabled, only_on_error: onlyErr }
+    }).then(function(d){
+      if(!d.ok){
+        toast(d.msg || "保存推送开关失败", "err");
+        fetchState().then(hydrateSettingsDrawer);
+        return;
+      }
+      fetchState().then(function(){
+        resBox.hidden = true;
+        toast(enabled ? (onlyErr ? "推送已开启（仅异常时推送）" : "推送通知已开启") : "推送通知已关闭", "ok");
+      });
+    });
+  }
+
+  function clearNotifySecret(kind){
+    var isDing = kind === "dingtalk_secret";
+    openConfirm({
+      title: isDing ? "清空钉钉加签密钥" : "清空已保存的推送地址",
+      desc: isDing ? "确认清空本地已保存的钉钉加签密钥？" : "确认清空本地已保存的推送地址/Token？清空后需重新填写才能接收通知。",
+      okText: "确认清空",
+      onOk: function(){
+        var notify = isDing ? { clear_dingtalk_secret: true } : { clear_target: true };
+        apiRequest("POST", "/api/settings", { notify: notify }).then(function(d){
+          if(!d.ok){ toast(d.msg || "清空失败", "err"); return; }
+          fetchState().then(function(){
+            if(isDing) $("setDingSecret").value = "";
+            else $("setNotifyTarget").value = "";
+            updateNotifyChannelUI();
+            toast("已清空", "ok");
+          });
+        });
+      }
+    });
+  }
+
+  /* ==================== 状态拉取与自适应轮询 ==================== */
+  function schedulePoll(){
+    if(statePollTimer) clearTimeout(statePollTimer);
+    if(document.hidden) return;
+    var delay = hasActiveWork() ? 2500 : 30000;
+    statePollTimer = setTimeout(function(){
+      pollTick();
+    }, delay);
+  }
+
+  function pollTick(){
+    var jobPromise = activeJobId
+      ? apiRequest("GET", "/api/jobs/" + encodeURIComponent(activeJobId))
+      : Promise.resolve(null);
+
+    Promise.all([fetchState(), jobPromise]).then(function(arr){
+      var jobRes = arr[1];
+      if(activeJobId && jobRes){
+        var st = jobRes.status || (jobRes.job && jobRes.job.status) || "";
+        var jobGone = jobRes.ok === false && (!st || jobRes._status === 404);
+        var jobFinished = st && st !== "running" && st !== "pending" && st !== "queued";
+        if(jobFinished || jobGone){
+          var finishedId = activeJobId;
+          activeJobId = null;
+          delete activeOps.all;
+          Object.keys(activeOps).forEach(function(k){
+            if(k.indexOf("sign:") === 0) delete activeOps[k];
+          });
+          fetchState().then(function(){
+            if(finishedId && jobFinished){
+              var ok = st === "done" || st === "completed" || st === "success";
+              var msg = jobRes.summary || jobRes.msg || (ok ? "签到任务已完成" : "签到任务失败");
+              toast(msg, ok ? "ok" : "err");
+            }
+            schedulePoll();
+          });
+          return;
+        }
+      }
+      schedulePoll();
+    });
+  }
+
+  function fetchState(){
+    return apiRequest("GET", "/api/state").then(function(d){
+      if(!d || d.ok === false){
+        $("appSubtitle").textContent = (d && d.msg) ? d.msg : "无法连接服务，请稍后重试";
+        return d;
+      }
+      if(d.version) STATE.version = d.version;
+      if(d.app_name) STATE.app_name = d.app_name;
+      if(typeof d.feedback_email === "string" && d.feedback_email) STATE.feedback_email = d.feedback_email;
+      if(typeof d.repo_url === "string") STATE.repo_url = d.repo_url;
+      if(d.today) STATE.today = d.today;
+      if(typeof d.auto_sign === "boolean") STATE.auto_sign = d.auto_sign;
+      if(d.auto_time) STATE.auto_time = d.auto_time;
+      if(typeof d.next_run_text === "string") STATE.next_run_text = d.next_run_text;
+      if(d.tasks_config && typeof d.tasks_config === "object"){
+        STATE.tasks_config = Object.assign({}, DEFAULT_TASKS, d.tasks_config);
+      }
+      if(d.notify && typeof d.notify === "object"){
+        STATE.notify = Object.assign({}, STATE.notify, d.notify);
+      }
+      if(typeof d.retry_count === "number") STATE.retry_count = d.retry_count;
+      STATE.running_job = d.running_job || null;
+      STATE.accounts = Array.isArray(d.accounts) ? d.accounts : [];
+      STATE.recent_logs = Array.isArray(d.recent_logs) ? d.recent_logs : [];
+
+      if(STATE.running_job && STATE.running_job.status === "running" && STATE.running_job.job_id){
+        activeJobId = STATE.running_job.job_id;
+      } else if(!STATE.running_job && activeJobId && !activeOps.all){
+        // 服务端已结束该任务
+      }
+
+      // 渲染主页面（不触碰已打开的设置抽屉输入框）
+      renderAll();
+      return d;
+    });
+  }
+
+  /* ==================== 签到与账号操作 ==================== */
+  function startCheckinOne(id){
+    if(!id || activeOps["sign:" + id]) return;
+    activeOps["sign:" + id] = true;
+    renderAccounts();
+    apiRequest("POST", "/api/checkin/" + encodeURIComponent(id), {}).then(function(d){
+      if(!d.ok){
+        delete activeOps["sign:" + id];
+        renderAccounts();
+        toast(d.msg || "发起签到失败", "err");
+        return;
+      }
+      if(d.job_id) activeJobId = d.job_id;
+      toast("已开始签到，后台执行中…");
+      fetchState().then(schedulePoll);
+    });
+  }
+
+  function startCheckinAll(){
+    if(activeOps.all) return;
+    activeOps.all = true;
+    renderAccounts();
+    apiRequest("POST", "/api/checkin/all", {}).then(function(d){
+      if(!d.ok){
+        delete activeOps.all;
+        renderAccounts();
+        toast(d.msg || "发起批量签到失败", "err");
+        return;
+      }
+      if(d.job_id) activeJobId = d.job_id;
+      toast("已启动全部账号签到…");
+      fetchState().then(schedulePoll);
+    });
+  }
+
+  function checkValidOne(id){
+    if(!id || activeOps["check:" + id]) return;
+    activeOps["check:" + id] = true;
+    renderAccounts();
+    toast("正在检测账号有效性…");
+    apiRequest("POST", "/api/check_valid", { account_id: id }).then(function(d){
+      delete activeOps["check:" + id];
+      var r = d.result || (Array.isArray(d.results) && d.results[0]) || null;
+      if(!d.ok){
+        toast(d.msg || "检测失败", "err");
+      } else if(r){
+        toast(
+          r.valid
+            ? ("Cookie 有效" + (r.integral != null ? " · 当前积分 " + r.integral : ""))
+            : ("Cookie 已失效：" + (r.reason || "请重新扫码")),
+          r.valid ? "ok" : "err"
+        );
+      } else {
+        toast(d.msg || "检测完成", "ok");
+      }
+      fetchState().then(schedulePoll);
+    });
+  }
+
+  function deleteAccount(id){
+    var acc = findAccountById(id);
+    var name = acc ? (acc.label || acc.nickname || "该账号") : "该账号";
+    openConfirm({
+      title: "删除账号",
+      desc: "确定移除「" + name + "」？本地保存的登录态与历史统计将一并删除，不影响你的 WPS 原账号。",
+      okText: "确认删除",
+      onOk: function(){
+        apiRequest("DELETE", "/api/accounts/" + encodeURIComponent(id), {}).then(function(d){
+          if(!d.ok){ toast(d.msg || "删除失败", "err"); return; }
+          toast("账号已删除", "ok");
+          fetchState();
+        });
+      }
+    });
+  }
+
+  function openRenameModal(id){
+    var acc = findAccountById(id);
+    if(!acc) return;
+    renameTargetId = id;
+    $("renameInput").value = acc.label || acc.nickname || "";
+    $("renameErr").hidden = true;
+    $("renameModal").hidden = false;
+    setTimeout(function(){ $("renameInput").focus(); $("renameInput").select(); }, 30);
+  }
+
+  function closeRenameModal(){
+    renameTargetId = "";
+    $("renameModal").hidden = true;
+  }
+
+  function submitRename(){
+    var label = $("renameInput").value.trim();
+    if(!label){
+      $("renameErr").textContent = "备注名称不能为空";
+      $("renameErr").hidden = false;
+      return;
+    }
+    var btn = $("btnRenameOk");
+    btn.disabled = true;
+    $("renameErr").hidden = true;
+    apiRequest("PUT", "/api/accounts/" + encodeURIComponent(renameTargetId), { label: label }).then(function(d){
+      btn.disabled = false;
+      if(!d.ok){
+        $("renameErr").textContent = d.msg || "改名失败";
+        $("renameErr").hidden = false;
+        return;
+      }
+      closeRenameModal();
+      toast("备注名已更新", "ok");
+      fetchState();
+    });
+  }
+
+  function openAccountLogs(id){
+    var acc = findAccountById(id);
+    if(!acc) return;
+    var logs = acc.last_logs || [];
+    $("textModalTitle").textContent = "签到日志 · " + (acc.label || acc.nickname || "账号");
+    $("textModalBody").innerHTML = '<div class="log-viewer">' + renderLogLines(logs) + "</div>";
+    copyModalText = logsToPlain(logs);
+    $("btnTextModalCopy").hidden = !logs.length;
+    $("textModal").hidden = false;
+  }
+
+  function openChangelogModal(){
+    $("textModalTitle").textContent = "关于与更新摘要";
+    $("textModalBody").innerHTML = '<div style="text-align:center;padding:24px"><span class="spin lg"></span></div>';
+    copyModalText = "";
+    $("btnTextModalCopy").hidden = true;
+    $("textModal").hidden = false;
+    fetch("/api/changelog").then(function(res){
+      var ct = res.headers.get("content-type") || "";
+      return res.text().then(function(txt){
+        if(ct.indexOf("application/json") !== -1){
+          try {
+            var j = JSON.parse(txt);
+            return j.changelog || j.content || j.text || "";
+          } catch(e){ return txt; }
+        }
+        return txt;
+      });
+    }).then(function(md){
+      $("textModalBody").innerHTML = mdToSafeHtml(md);
+    }).catch(function(){
+      $("textModalBody").innerHTML = '<div class="inline-msg err">更新日志加载失败，请稍后重试。</div>';
+    });
+  }
+
+  function closeTextModal(){
+    $("textModal").hidden = true;
+    copyModalText = "";
+  }
+
+  /* ==================== 确认弹窗 ==================== */
+  function openConfirm(opts){
+    $("confirmTitle").textContent = opts.title || "请确认";
+    $("confirmDesc").textContent = opts.desc || "";
+    $("btnConfirmOk").textContent = opts.okText || "确认";
+    confirmCallback = typeof opts.onOk === "function" ? opts.onOk : null;
+    $("confirmModal").hidden = false;
+  }
+
+  function closeConfirm(){
+    $("confirmModal").hidden = true;
+    confirmCallback = null;
+  }
+
+  /* ==================== 扫码添加 / 原地续期弹窗 ==================== */
+  function stopQrTimers(){
+    if(authCtx.pollTimer){ clearTimeout(authCtx.pollTimer); authCtx.pollTimer = null; }
+    if(authCtx.countdownTimer){ clearInterval(authCtx.countdownTimer); authCtx.countdownTimer = null; }
+    authCtx.polling = false;
+  }
+
+  function cancelCurrentQrSession(){
+    stopQrTimers();
+    if(authCtx.sid){
+      var sid = authCtx.sid;
+      authCtx.sid = "";
+      apiRequest("POST", "/api/login/qr/cancel", { sid: sid });
+    }
+  }
+
+  function setAuthTab(tab){
+    authCtx.tab = tab;
+    var isQr = tab === "qr";
+    $("authPaneQr").hidden = !isQr;
+    $("authPaneManual").hidden = isQr;
+    if(isQr){
+      startQrSession();
+    } else {
+      cancelCurrentQrSession();
+      $("manualErrBox").hidden = true;
+      setTimeout(function(){ $("manualCookieInput").focus(); }, 30);
+    }
+  }
+
+  function openAuthModal(opts){
+    opts = opts || {};
+    authCtx.open = true;
+    authCtx.mode = opts.accountId ? "reauth" : "add";
+    authCtx.accountId = opts.accountId || "";
+    authCtx.accountLabel = opts.label || "";
+    authCtx.channel = opts.channel || "wps_app";
+    openMenuAccId = null;
+
+    var isReauth = authCtx.mode === "reauth";
+    $("authModalTitle").textContent = isReauth
+      ? ("重新授权 · " + (authCtx.accountLabel || "账号"))
+      : "扫码添加 WPS 账号";
+
+    $("qrLabelField").hidden = isReauth;
+    $("qrLabelInput").value = "";
+    $("manualLabelField").hidden = isReauth;
+    $("manualLabelInput").value = "";
+    $("manualCookieInput").value = "";
+    $("manualErrBox").hidden = true;
+
+    if(isReauth){
+      $("manualReauthTip").textContent = "将原地更新「" + (authCtx.accountLabel || "该账号") + "」的登录凭据，原有积分与抽奖记录不会丢失。";
+      $("manualReauthTip").hidden = false;
+    } else {
+      $("manualReauthTip").hidden = true;
+    }
+
+    $("tabQrWps").classList.toggle("on", authCtx.channel === "wps_app");
+    $("tabQrWx").classList.toggle("on", authCtx.channel === "wechat_mp");
+    $("authModal").hidden = false;
+
+    setAuthTab(opts.tab === "manual" ? "manual" : "qr");
+  }
+
+  function closeAuthModal(){
+    authCtx.open = false;
+    cancelCurrentQrSession();
+    $("authModal").hidden = true;
+  }
+
+  function resetQrStageUI(){
+    $("qrImg").hidden = true;
+    $("qrImg").removeAttribute("src");
+    $("qrLoading").hidden = false;
+    $("qrOverlay").hidden = true;
+    $("qrCandList").hidden = true;
+    $("qrCandList").innerHTML = "";
+    $("qrAlertBox").hidden = true;
+    $("qrFrame").hidden = false;
+    $("qrStatusText").textContent = "正在获取二维码…";
+    $("qrSubText").textContent = "";
+  }
+
+  function startQrSession(){
+    cancelCurrentQrSession();
+    resetQrStageUI();
+
+    var channel = authCtx.channel;
+    var reqBody = {
+      channel: channel,
+      account_id: authCtx.accountId || "",
+      label: authCtx.mode === "add" ? $("qrLabelInput").value.trim() : authCtx.accountLabel
+    };
+
+    apiRequest("POST", "/api/login/qr/start", reqBody).then(function(d){
+      if(!authCtx.open || authCtx.tab !== "qr" || authCtx.channel !== channel) return;
+      if(!d.ok || !d.sid || !d.qr_image_url){
+        $("qrLoading").hidden = true;
+        $("qrStatusText").textContent = "二维码获取失败";
+        $("qrAlertText").textContent = d.msg || "无法连接 WPS 登录接口，可重试或改用手动导入兜底。";
+        $("qrAlertBox").hidden = false;
+        return;
+      }
+
+      authCtx.sid = d.sid;
+      var ttl = Number(d.expires_in) || 180;
+      authCtx.expireAt = Date.now() + ttl * 1000;
+
+      var img = $("qrImg");
+      img.onload = function(){
+        $("qrLoading").hidden = true;
+        img.hidden = false;
+      };
+      img.onerror = function(){
+        $("qrLoading").hidden = true;
+        $("qrOverlayText").textContent = "二维码图片加载失败";
+        $("qrOverlay").hidden = false;
+      };
+      img.src = d.qr_image_url;
+
+      $("qrStatusText").textContent = channel === "wechat_mp"
+        ? "请使用微信扫一扫小程序码"
+        : "请使用手机 WPS App 扫一扫";
+      updateQrCountdown();
+      authCtx.countdownTimer = setInterval(updateQrCountdown, 1000);
+      scheduleQrPoll(1200);
+    });
+  }
+
+  function updateQrCountdown(){
+    if(!authCtx.sid) return;
+    var left = Math.max(0, Math.ceil((authCtx.expireAt - Date.now()) / 1000));
+    if(left <= 0){
+      if(authCtx.countdownTimer){ clearInterval(authCtx.countdownTimer); authCtx.countdownTimer = null; }
+      if(authCtx.polling){
+        return;
+      }
+      // 先触发一次权威服务端轮询确认是否已在最后时刻登录成功，而非前端抢先取消
+      doQrPoll();
+      setTimeout(function(){
+        if(authCtx.open && authCtx.tab === "qr" && authCtx.sid && Date.now() >= authCtx.expireAt + 1500 && !authCtx.polling){
+          handleQrTerminalState("expired", { msg: "二维码已过期，请点击刷新" });
+        }
+      }, 1600);
+      return;
+    }
+    $("qrSubText").textContent = "有效时间剩余 " + left + " 秒，确认登录后自动保存";
+  }
+
+  function scheduleQrPoll(ms){
+    if(authCtx.pollTimer) clearTimeout(authCtx.pollTimer);
+    if(!authCtx.open || authCtx.tab !== "qr" || !authCtx.sid) return;
+    authCtx.pollTimer = setTimeout(doQrPoll, ms || 1800);
+  }
+
+  function handleQrTerminalState(st, d){
+    stopQrTimers();
+    authCtx.sid = "";
+    if(st === "success"){
+      handleQrSuccess(d || {});
+      return;
+    }
+    $("qrCandList").hidden = true;
+    $("qrCandList").innerHTML = "";
+    $("qrFrame").hidden = false;
+    if(st === "expired"){
+      $("qrStatusText").textContent = "二维码已过期";
+      $("qrSubText").textContent = "";
+      $("qrOverlayText").textContent = "二维码已过期";
+      $("qrOverlay").hidden = false;
+      if(d && d.msg){
+        $("qrAlertText").textContent = d.msg;
+        $("qrAlertBox").hidden = false;
+      }
+      return;
+    }
+    if(st === "risk_blocked"){
+      $("qrStatusText").textContent = "扫码触发官方安全校验";
+      $("qrSubText").textContent = "";
+      $("qrOverlayText").textContent = "需改用手动导入";
+      $("qrOverlay").hidden = false;
+      $("qrAlertText").textContent = (d && d.msg) || "当前网络或账号触发了 WPS 安全风控（如设备上限或二次验证），请改用手动粘贴 cURL / Cookie 完成登录。";
+      $("qrAlertBox").hidden = false;
+      return;
+    }
+    $("qrStatusText").textContent = "扫码登录未完成";
+    $("qrSubText").textContent = "";
+    $("qrOverlayText").textContent = "点击重试或手动导入";
+    $("qrOverlay").hidden = false;
+    $("qrAlertText").textContent = (d && d.msg) || "登录发生异常，请重试或切换手动导入。";
+    $("qrAlertBox").hidden = false;
+  }
+
+  function doQrPoll(){
+    if(!authCtx.open || authCtx.tab !== "qr" || !authCtx.sid || authCtx.polling) return;
+    var sid = authCtx.sid;
+    authCtx.polling = true;
+    apiRequest("GET", "/api/login/qr/poll?sid=" + encodeURIComponent(sid)).then(function(d){
+      authCtx.polling = false;
+      if(!authCtx.open || authCtx.tab !== "qr" || authCtx.sid !== sid) return;
+
+      var st = d.state || (d.ok ? "pending" : "error");
+      if(st === "pending"){
+        scheduleQrPoll(1800);
+        return;
+      }
+      if(st === "scanned"){
+        $("qrStatusText").textContent = "已扫码，请在手机上点击「确认登录」…";
+        if(d.nickname) $("qrSubText").textContent = "检测到账号：" + d.nickname;
+        scheduleQrPoll(1500);
+        return;
+      }
+      if(st === "choose_account"){
+        stopQrTimers();
+        $("qrFrame").hidden = true;
+        $("qrStatusText").textContent = "请选择要绑定的 WPS 账号";
+        $("qrSubText").textContent = d.msg || "该微信下关联了多个 WPS 账号，点击下方任一项完成登录";
+        renderQrCandidates(d.candidates || []);
+        return;
+      }
+      handleQrTerminalState(st, d);
+    });
+  }
+
+  function renderQrCandidates(cands){
+    var box = $("qrCandList");
+    if(!cands.length){
+      box.hidden = true;
+      $("qrAlertText").textContent = "未获取到可选账号列表，请重试或改用手机 WPS App 扫码。";
+      $("qrAlertBox").hidden = false;
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = cands.map(function(c){
+      var uid = String(c.uid || "");
+      var nick = c.nickname || ("UID " + uid);
+      return '<div class="cand-item">' +
+        '<div><div class="cand-name">' + esc(nick) + '</div><div class="cand-uid">UID ' + esc(uid) + '</div></div>' +
+        '<button class="btn sm" type="button" data-act="select-qr-cand" data-uid="' + esc(uid) + '">选择</button>' +
+      "</div>";
+    }).join("");
+  }
+
+  function selectQrCandidate(uid, btn){
+    if(!authCtx.sid || !uid) return;
+    var allBtns = $("qrCandList").querySelectorAll("button[data-act='select-qr-cand']");
+    allBtns.forEach(function(b){ b.disabled = true; });
+    if(btn) btn.textContent = "登录中…";
+    $("qrAlertBox").hidden = true;
+    var sid = authCtx.sid;
+    apiRequest("POST", "/api/login/qr/select", { sid: sid, uid: uid }).then(function(d){
+      if(!authCtx.open || authCtx.sid !== sid) return;
+      var st = d.state || "";
+      if(st === "success" || d.account){
+        handleQrTerminalState("success", d);
+        return;
+      }
+      if(st === "risk_blocked" || st === "expired" || st === "error"){
+        handleQrTerminalState(st, d);
+        return;
+      }
+      if(!d.ok){
+        allBtns.forEach(function(b){ b.disabled = false; b.textContent = "选择"; });
+        $("qrAlertText").textContent = d.msg || "选择账号失败，请重试";
+        $("qrAlertBox").hidden = false;
+        return;
+      }
+      if(st === "pending" || st === "scanned"){
+        $("qrStatusText").textContent = "正在完成登录确认…";
+        scheduleQrPoll(1000);
+        return;
+      }
+      handleQrTerminalState("error", d);
+    });
+  }
+
+  function handleQrSuccess(d){
+    var labelInput = authCtx.mode === "add" ? $("qrLabelInput").value.trim() : "";
+    var acc = d.account || null;
+    var wasReauth = authCtx.mode === "reauth";
+    var doneMsg = d.msg || (wasReauth ? "登录态已续期，历史记录已保留" : ("账号添加成功" + (d.nickname ? "（" + d.nickname + "）" : "")));
+
+    // 若用户在扫码弹窗填了自定义备注，且后端未采用该备注，则顺手更新一次
+    var renamePromise = (labelInput && acc && acc.id && acc.label !== labelInput)
+      ? apiRequest("PUT", "/api/accounts/" + encodeURIComponent(acc.id), { label: labelInput })
+      : Promise.resolve();
+
+    renamePromise.then(function(){
+      closeAuthModal();
+      toast(doneMsg, "ok");
+      fetchState().then(schedulePoll);
+    });
+  }
+
+  function submitManualImport(){
+    var cookie = $("manualCookieInput").value.trim();
+    var errBox = $("manualErrBox");
+    var btn = $("btnManualSubmit");
+    if(!cookie){
+      errBox.textContent = "请先粘贴 cURL 命令或 Cookie 内容";
+      errBox.hidden = false;
+      return;
+    }
+    errBox.hidden = true;
+    btn.disabled = true;
+    btn.textContent = "校验导入中…";
+
+    var isReauth = authCtx.mode === "reauth" && authCtx.accountId;
+    var req = isReauth
+      ? apiRequest("PUT", "/api/accounts/" + encodeURIComponent(authCtx.accountId), { cookie: cookie })
+      : apiRequest("POST", "/api/accounts", {
+          cookie: cookie,
+          label: $("manualLabelInput").value.trim()
+        });
+
+    req.then(function(d){
+      btn.disabled = false;
+      btn.textContent = "确认导入";
+      if(!d.ok){
+        errBox.textContent = d.msg || "导入失败，请确认内容包含有效的 wps_sid";
+        errBox.hidden = false;
+        return;
+      }
+      closeAuthModal();
+      var importedInvalid = d.account && d.account.valid === false;
+      var tip = d.msg || (isReauth || d.updated ? "账号凭据已更新" : "账号添加成功");
+      toast(tip, importedInvalid ? "warn" : "ok");
+      fetchState().then(schedulePoll);
+    });
+  }
+
+  /* ==================== 任务开关即时保存 ==================== */
+  function onTaskToggle(input){
+    var key = input.getAttribute("data-task-key");
+    if(!key) return;
+    var nextVal = !!input.checked;
+    var prevCfg = Object.assign({}, DEFAULT_TASKS, STATE.tasks_config || {});
+    var nextCfg = Object.assign({}, prevCfg);
+    nextCfg[key] = nextVal;
+
+    var anyOn = Object.keys(DEFAULT_TASKS).some(function(k){ return !!nextCfg[k]; });
+    if(!anyOn){
+      input.checked = true;
+      toast("请至少保留开启 1 项每日积分任务", "warn");
+      return;
+    }
+
+    activeOps["task:" + key] = true;
+    input.disabled = true;
+    STATE.tasks_config = nextCfg;
+    renderTasks();
+
+    apiRequest("POST", "/api/settings", { tasks_config: nextCfg }).then(function(d){
+      delete activeOps["task:" + key];
+      input.disabled = false;
+      if(!d.ok){
+        STATE.tasks_config = prevCfg;
+        renderTasks();
+        toast(d.msg || "保存任务配置失败", "err");
+        return;
+      }
+      toast("任务配置已保存", "ok");
+    });
+  }
+
+  /* ==================== 事件绑定 ==================== */
+  // 品牌图标自适应：先相对路径 images/icon_64.png，失败尝 /images/icon_64.png，再降级内联 SVG
+  $("brandImg").addEventListener("error", function(){
+    var img = $("brandImg");
+    if(!img.getAttribute("data-tried-abs")){
+      img.setAttribute("data-tried-abs", "1");
+      img.src = "/images/icon_64.png";
+      return;
+    }
+    img.hidden = true;
+    $("brandSvg").hidden = false;
+  });
+
+  // 顶栏与底部按钮
+  $("btnTopAdd").addEventListener("click", function(){ openAuthModal({ tab: "qr" }); });
+  $("btnTopSettings").addEventListener("click", openSettingsDrawer);
+  $("btnBottomSettings").addEventListener("click", openSettingsDrawer);
+  $("btnCloseSettings").addEventListener("click", closeSettingsDrawer);
+  $("settingsDrawer").addEventListener("click", function(e){
+    if(e.target === $("settingsDrawer")) closeSettingsDrawer();
+  });
+
+  // 失效横幅快捷续期
+  $("btnBannerReauth").addEventListener("click", function(){
+    var id = this.getAttribute("data-reauth-id") || "";
+    var acc = findAccountById(id);
+    openAuthModal({
+      accountId: id,
+      label: acc ? (acc.label || acc.nickname || "") : "",
+      tab: "qr"
+    });
+  });
+
+  // 一键签到全部
+  $("btnCheckinAll").addEventListener("click", startCheckinAll);
+
+  // 任务开关委托
+  $("taskCard").addEventListener("change", function(e){
+    var input = e.target && e.target.closest ? e.target.closest("input[data-task-key]") : null;
+    if(input) onTaskToggle(input);
+  });
+
+  // 设置抽屉控件
+  $("setAutoSign").addEventListener("change", saveAutoSettings);
+  $("setAutoTime").addEventListener("change", saveAutoSettings);
+  $("setRetryCount").addEventListener("change", saveRetrySettings);
+  $("setNotifyEnabled").addEventListener("change", onNotifySwitchChange);
+  $("setNotifyOnlyError").addEventListener("change", onNotifySwitchChange);
+  $("setNotifyChannel").addEventListener("change", function(){
+    $("setNotifyTarget").value = "";
+    $("notifyTestResult").hidden = true;
+    updateNotifyChannelUI();
+  });
+  $("btnNotifySave").addEventListener("click", function(){ saveNotifySettings(false); });
+  $("btnNotifySaveTest").addEventListener("click", function(){ saveNotifySettings(true); });
+  $("btnClearTarget").addEventListener("click", function(){ clearNotifySecret("target"); });
+  $("btnClearDingSecret").addEventListener("click", function(){ clearNotifySecret("dingtalk_secret"); });
+  $("btnOpenManualFromSettings").addEventListener("click", function(){
+    closeSettingsDrawer();
+    openAuthModal({ tab: "manual" });
+  });
+  $("btnCopyRecentLogs").addEventListener("click", function(){
+    copyText(logsToPlain(STATE.recent_logs || []));
+  });
+  $("btnRefreshRecentLogs").addEventListener("click", function(){
+    fetchState().then(function(){ toast("日志已刷新"); });
+  });
+  $("btnViewChangelog").addEventListener("click", openChangelogModal);
+  $("btnFootFeedback").addEventListener("click", function(){
+    var em = STATE.feedback_email || "1182248344@qq.com";
+    copyText(em);
+  });
+  $("btnCopyEmail").addEventListener("click", function(){
+    var em = STATE.feedback_email || "1182248344@qq.com";
+    copyText(em);
+  });
+
+  // 密码小眼睛切换
+  document.addEventListener("click", function(e){
+    var eye = e.target && e.target.closest ? e.target.closest("button[data-eye]") : null;
+    if(eye){
+      var inp = $(eye.getAttribute("data-eye"));
+      if(inp) inp.type = inp.type === "password" ? "text" : "password";
+      return;
+    }
+
+    // 账号卡片及空状态动作委托
+    var actEl = e.target && e.target.closest ? e.target.closest("[data-act]") : null;
+    if(actEl){
+      var act = actEl.getAttribute("data-act");
+      var id = actEl.getAttribute("data-id") || "";
+      if(act === "open-qr-add"){ openAuthModal({ tab: "qr" }); return; }
+      if(act === "open-manual-add"){ openAuthModal({ tab: "manual" }); return; }
+      if(act === "toggle-menu"){
+        openMenuAccId = (openMenuAccId === id) ? null : id;
+        renderAccounts();
+        return;
+      }
+      if(act === "select-qr-cand"){
+        selectQrCandidate(actEl.getAttribute("data-uid") || "", actEl);
+        return;
+      }
+      // 其余菜单动作触发后关闭下拉菜单
+      if(openMenuAccId){ openMenuAccId = null; renderAccounts(); }
+      if(act === "sign-one"){ startCheckinOne(id); return; }
+      if(act === "check-one"){ checkValidOne(id); return; }
+      if(act === "rename"){ openRenameModal(id); return; }
+      if(act === "view-logs"){ openAccountLogs(id); return; }
+      if(act === "delete-acc"){ deleteAccount(id); return; }
+      if(act === "reauth-qr" || act === "reauth-manual"){
+        var acc = findAccountById(id);
+        openAuthModal({
+          accountId: id,
+          label: acc ? (acc.label || acc.nickname || "") : "",
+          tab: act === "reauth-manual" ? "manual" : "qr"
+        });
+        return;
+      }
+      return;
+    }
+
+    // 点击空白处收起「更多」菜单
+    if(openMenuAccId && (!e.target.closest || !e.target.closest(".menu-wrap"))){
+      openMenuAccId = null;
+      renderAccounts();
+    }
+  });
+
+  // 扫码/导入弹窗事件
+  $("btnCloseAuth").addEventListener("click", closeAuthModal);
+  $("authModal").addEventListener("click", function(e){
+    if(e.target === $("authModal")) closeAuthModal();
+  });
+  $("tabQrWps").addEventListener("click", function(){
+    if(authCtx.channel === "wps_app") return;
+    authCtx.channel = "wps_app";
+    $("tabQrWps").classList.add("on");
+    $("tabQrWx").classList.remove("on");
+    startQrSession();
+  });
+  $("tabQrWx").addEventListener("click", function(){
+    if(authCtx.channel === "wechat_mp") return;
+    authCtx.channel = "wechat_mp";
+    $("tabQrWx").classList.add("on");
+    $("tabQrWps").classList.remove("on");
+    startQrSession();
+  });
+  $("btnQrRefresh").addEventListener("click", startQrSession);
+  $("btnQrAlertRetry").addEventListener("click", startQrSession);
+  $("btnSwitchToManual").addEventListener("click", function(){ setAuthTab("manual"); });
+  $("btnQrAlertManual").addEventListener("click", function(){ setAuthTab("manual"); });
+  $("btnSwitchToQr").addEventListener("click", function(){ setAuthTab("qr"); });
+  $("btnManualSubmit").addEventListener("click", submitManualImport);
+
+  // 改名弹窗事件
+  $("btnCloseRename").addEventListener("click", closeRenameModal);
+  $("btnRenameCancel").addEventListener("click", closeRenameModal);
+  $("btnRenameOk").addEventListener("click", submitRename);
+  $("renameModal").addEventListener("click", function(e){
+    if(e.target === $("renameModal")) closeRenameModal();
+  });
+  $("renameInput").addEventListener("keydown", function(e){
+    if(e.key === "Enter") submitRename();
+  });
+
+  // 文本/日志弹窗事件
+  $("btnCloseTextModal").addEventListener("click", closeTextModal);
+  $("btnTextModalDone").addEventListener("click", closeTextModal);
+  $("btnTextModalCopy").addEventListener("click", function(){ copyText(copyModalText); });
+  $("textModal").addEventListener("click", function(e){
+    if(e.target === $("textModal")) closeTextModal();
+  });
+
+  // 确认弹窗事件
+  $("btnCloseConfirm").addEventListener("click", closeConfirm);
+  $("btnConfirmCancel").addEventListener("click", closeConfirm);
+  $("btnConfirmOk").addEventListener("click", function(){
+    var cb = confirmCallback;
+    closeConfirm();
+    if(cb) cb();
+  });
+  $("confirmModal").addEventListener("click", function(e){
+    if(e.target === $("confirmModal")) closeConfirm();
+  });
+
+  // ESC 快捷键关闭最上层弹层
+  document.addEventListener("keydown", function(e){
+    if(e.key !== "Escape") return;
+    if(!$("confirmModal").hidden){ closeConfirm(); return; }
+    if(!$("renameModal").hidden){ closeRenameModal(); return; }
+    if(!$("textModal").hidden){ closeTextModal(); return; }
+    if(!$("authModal").hidden){ closeAuthModal(); return; }
+    if(drawerOpen){ closeSettingsDrawer(); return; }
+    if(openMenuAccId){ openMenuAccId = null; renderAccounts(); }
+  });
+
+  // 页面可见性切换与卸载清理
+  document.addEventListener("visibilitychange", function(){
+    if(!document.hidden){
+      fetchState().then(schedulePoll);
+    } else if(statePollTimer){
+      clearTimeout(statePollTimer);
+      statePollTimer = null;
+    }
+  });
+
+  window.addEventListener("beforeunload", function(){
+    if(authCtx.sid && navigator.sendBeacon){
+      try {
+        var blob = new Blob([JSON.stringify({ sid: authCtx.sid })], { type: "application/json" });
+        navigator.sendBeacon("/api/login/qr/cancel", blob);
+      } catch(e){}
+    }
+  });
+
+  /* ==================== 初始化 ==================== */
+  fetchState().then(schedulePoll);
+})();
+</script>
+</body>
+</html>
