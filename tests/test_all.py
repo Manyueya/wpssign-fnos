@@ -683,7 +683,7 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
                 finally:
                     blocker.close()
 
-                # 3d. 释放端口后正常 start -> status(0) -> /api/health -> stop -> status(3)
+                # 3d. 释放端口后正常 start -> status(0) -> /api/health -> config_callback 冲突保护 -> stop -> status(3)
                 r_start = subprocess.run([os.path.join(cmd_dir, "main"), "start"], env=base_env, capture_output=True, text=True)
                 self.assertEqual(r_start.returncode, 0, f"启动失败：{r_start.stdout} {r_start.stderr}")
                 try:
@@ -697,6 +697,27 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
                     conn.close()
                     self.assertEqual(resp.status, 200)
                     self.assertEqual(h_data["app"], "wpssign")
+
+                    # 3d-2. 尝试通过 config_callback 切换到被占用的新端口：必须拒绝、不改 port.conf 且保持原服务运行
+                    busy_port = _find_free_port()
+                    blocker2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    blocker2.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    blocker2.bind(("127.0.0.1", busy_port))
+                    blocker2.listen(1)
+                    try:
+                        env_cfg_bad = dict(base_env, wizard_port=str(busy_port))
+                        r_cfg_bad = subprocess.run(
+                            [os.path.join(cmd_dir, "config_callback")],
+                            env=env_cfg_bad,
+                            capture_output=True,
+                            text=True,
+                        )
+                        self.assertNotEqual(r_cfg_bad.returncode, 0)
+                        with open(os.path.join(pkg_var, "port.conf"), encoding="utf-8") as pf:
+                            self.assertEqual(pf.read().strip(), str(port))
+                        self.assertEqual(subprocess.run([os.path.join(cmd_dir, "main"), "status"], env=base_env).returncode, 0)
+                    finally:
+                        blocker2.close()
                 finally:
                     r_stop = subprocess.run([os.path.join(cmd_dir, "main"), "stop"], env=base_env)
                     self.assertEqual(r_stop.returncode, 0)

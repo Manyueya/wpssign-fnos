@@ -49,27 +49,27 @@ def check_png(rel, expected_size):
         errors.append(f"图标尺寸不符 ({rel}): 实际 {w}x{h}，期望 {expected_size[0]}x{expected_size[1]}")
     if color_type not in (6, 2, 3):
         errors.append(f"图标色彩类型异常 ({rel}): color_type={color_type}")
+    if len(data) > 1024 * 1024:
+        errors.append(f"图标超过 1024KB 限制 ({rel}): {len(data)} bytes")
+    if b"sRGB" not in data:
+        errors.append(f"图标缺少标准 sRGB 色彩空间标识 ({rel})")
     return data
 
-# 1. JSON 文件校验
+# 1. JSON 文件校验（config/ 仅保留在外层根目录，与官方 fnpack 1.3.4 规范一致，避免 app.tgz 重复条目）
 wiz_install = check_json("wizard/install")
 wiz_config = check_json("wizard/config")
 wiz_upgrade = check_json("wizard/upgrade")
 wiz_uninstall = check_json("wizard/uninstall")
 priv_out = check_json("config/privilege")
 res_out = check_json("config/resource")
-priv_in = check_json("app/config/privilege")
-res_in = check_json("app/config/resource")
 ui_cfg = check_json("app/ui/config")
 
+if os.path.exists(os.path.join(app_dir, "app/config")):
+    errors.append("存在冗余目录 app/config（官方 fnpack 会自动将外层 config/ 打入 app.tgz，重复放置会导致归档条目重复）")
 if res_out != {}:
     errors.append(f"外层 config/resource 必须为 {{}}，实际: {res_out}")
-if res_in != {}:
-    errors.append(f"内层 app/config/resource 必须为 {{}}，实际: {res_in}")
 if (priv_out or {}).get("defaults", {}).get("run-as") != "package":
     errors.append("外层 config/privilege 未声明 run-as: package")
-if (priv_in or {}).get("defaults", {}).get("run-as") != "package":
-    errors.append("内层 app/config/privilege 未声明 run-as: package")
 for wname, wobj in (
     ("wizard/install", wiz_install),
     ("wizard/config", wiz_config),
@@ -243,16 +243,17 @@ def add_normalized(tf: tarfile.TarFile, src_path: str, arcname: str, exec_dir_pr
         ti.size = len(data)
         tf.addfile(ti, io.BytesIO(data))
 
-# 1. 构建内层 app.tgz
+# 1. 构建内层 app.tgz（与官方 fnpack 行为一致：打包 app/ 内容并附带外层 config/）
 app_tgz_path = os.path.join(stage_dir, "app.tgz")
 app_root = os.path.join(app_dir, "app")
 app_entries = [
     "server.py", "wps_api.py", "wps_crypto.py", "wps_auth.py",
-    "notifier.py", "CHANGELOG.md", "ui", "config",
+    "notifier.py", "CHANGELOG.md", "ui",
 ]
 with tarfile.open(app_tgz_path, "w:gz", format=tarfile.GNU_FORMAT) as tf:
     for entry in app_entries:
         add_normalized(tf, os.path.join(app_root, entry), entry)
+    add_normalized(tf, os.path.join(app_dir, "config"), "config")
 
 # 2. 计算 app.tgz MD5 并写入 staged manifest
 app_tgz_md5 = hashlib.md5(open(app_tgz_path, "rb").read()).hexdigest()
@@ -326,7 +327,11 @@ with tarfile.open(fpk, "r:gz") as tf:
             errors.append(f"checksum 不匹配: manifest={m_sum} vs actual={actual_md5}")
 
         with tarfile.open(fileobj=io.BytesIO(app_tgz_bytes), mode="r:gz") as itf:
+            seen_inner = set()
             for im in itf.getmembers():
+                if im.name in seen_inner:
+                    errors.append(f"内层存在重复归档条目: {im.name}")
+                seen_inner.add(im.name)
                 if im.uid != 0 or im.gid != 0 or im.uname != "root" or im.gname != "root":
                     errors.append(f"内层属主未归零: {im.name}")
                 if "._" in im.name or ".DS_Store" in im.name or "__pycache__" in im.name:

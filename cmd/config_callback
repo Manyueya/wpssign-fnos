@@ -1,7 +1,7 @@
 #!/bin/bash
 umask 077
 
-### 配置变更回调：持久化新端口并平滑重启服务以切换到新端口
+### 配置变更回调：预检新端口占用、持久化新端口并平滑重启（失败自动回滚旧端口）
 
 write_temp_log() {
     if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
@@ -9,16 +9,35 @@ write_temp_log() {
     fi
 }
 
+port_in_use() {
+    local p="${1:-}"
+    if (exec 3<>"/dev/tcp/127.0.0.1/${p}") 2>/dev/null; then
+        exec 3>&- 2>/dev/null
+        return 0
+    fi
+    return 1
+}
+
+PORT_FILE=""
+OLD_PORT=""
+NEW_PORT=""
+if [ -n "${TRIM_PKGVAR:-}" ]; then
+    PORT_FILE="${TRIM_PKGVAR}/port.conf"
+    if [ -r "${PORT_FILE}" ]; then
+        OLD_PORT="$(head -n 1 "${PORT_FILE}" 2>/dev/null | tr -d '[:space:]')"
+    fi
+fi
+
 if [ -n "${wizard_port:-}" ]; then
     if ! [[ "${wizard_port}" =~ ^[0-9]+$ ]] || [ "${wizard_port}" -lt 1024 ] || [ "${wizard_port}" -gt 65535 ]; then
         write_temp_log "无效的服务端口号：${wizard_port}（须为 1024–65535 之间的数字）。"
         exit 1
     fi
-    if [ -n "${TRIM_PKGVAR:-}" ]; then
-        mkdir -p "${TRIM_PKGVAR}"
-        chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
-        printf "%s\n" "${wizard_port}" > "${TRIM_PKGVAR}/port.conf"
-        chmod 600 "${TRIM_PKGVAR}/port.conf" 2>/dev/null || true
+    NEW_PORT="${wizard_port}"
+    # 新端口与当前运行端口不同时，提前检测是否已被其他服务占用，避免停掉现网服务
+    if [ "${NEW_PORT}" != "${OLD_PORT}" ] && port_in_use "${NEW_PORT}"; then
+        write_temp_log "新端口 ${NEW_PORT} 已被其他服务占用，已保留原端口配置，请更换其他空闲端口。"
+        exit 1
     fi
 fi
 
@@ -28,13 +47,29 @@ if [ ! -x "${MAIN_SCRIPT}" ] && [ -n "${TRIM_APPDEST:-}" ]; then
     MAIN_SCRIPT="$(dirname "${TRIM_APPDEST}")/cmd/main"
 fi
 
-if [ -x "${MAIN_SCRIPT}" ]; then
-    if "${MAIN_SCRIPT}" status >/dev/null 2>&1; then
-        "${MAIN_SCRIPT}" stop >/dev/null 2>&1 || true
-        if ! "${MAIN_SCRIPT}" start >/dev/null 2>&1; then
-            write_temp_log "配置更新后重启服务失败（请检查新端口 ${wizard_port:-} 是否已被占用）。"
-            exit 1
+WAS_RUNNING=0
+if [ -x "${MAIN_SCRIPT}" ] && "${MAIN_SCRIPT}" status >/dev/null 2>&1; then
+    WAS_RUNNING=1
+fi
+
+if [ -n "${NEW_PORT}" ] && [ -n "${TRIM_PKGVAR:-}" ]; then
+    mkdir -p "${TRIM_PKGVAR}"
+    chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+    printf "%s\n" "${NEW_PORT}" > "${PORT_FILE}"
+    chmod 600 "${PORT_FILE}" 2>/dev/null || true
+fi
+
+if [ "${WAS_RUNNING}" -eq 1 ] && [ -x "${MAIN_SCRIPT}" ]; then
+    "${MAIN_SCRIPT}" stop >/dev/null 2>&1 || true
+    if ! "${MAIN_SCRIPT}" start >/dev/null 2>&1; then
+        # 启动新端口失败时回滚旧端口并尝试恢复原服务
+        if [ -n "${OLD_PORT}" ] && [ -n "${PORT_FILE}" ]; then
+            printf "%s\n" "${OLD_PORT}" > "${PORT_FILE}"
+            chmod 600 "${PORT_FILE}" 2>/dev/null || true
+            wizard_port="${OLD_PORT}" "${MAIN_SCRIPT}" start >/dev/null 2>&1 || true
         fi
+        write_temp_log "切换到新端口 ${NEW_PORT:-} 失败（可能已被占用），已尝试恢复原端口 ${OLD_PORT:-}。"
+        exit 1
     fi
 fi
 
