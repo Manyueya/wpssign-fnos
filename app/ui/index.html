@@ -223,6 +223,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   font-size:11.5px;font-weight:600;color:var(--muted);
   background:var(--ghost-bg);padding:2px 8px;border-radius:999px;
 }
+.sec-ops{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sec-hint{font-size:12px;color:var(--muted)}
 
 /* ---------- 卡片 ---------- */
@@ -571,6 +572,47 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 .md blockquote{margin:8px 0;padding:8px 12px;background:var(--warn-bg);border-left:3px solid var(--warn);border-radius:0 8px 8px 0;font-size:12px;color:var(--warn)}
 .md hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 
+/* ---------- 近 14 天签到记录 ---------- */
+.hist-list{display:flex;flex-direction:column;gap:8px}
+.hist-item{
+  border:1px solid var(--line);border-radius:12px;background:var(--card-sub);
+  padding:10px 12px;
+}
+.hist-top{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  margin-bottom:5px;
+}
+.hist-date{font-size:13px;font-weight:700;color:var(--txt);font-variant-numeric:tabular-nums}
+.hist-time{font-size:11.5px;color:var(--muted);margin-left:6px;font-weight:500}
+.hist-metrics{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  font-size:12px;color:var(--muted);margin-bottom:4px;
+}
+.hist-metrics b{color:var(--txt);font-weight:600}
+.hist-summary{font-size:12px;color:var(--txt-2);line-height:1.5}
+.hist-empty{
+  text-align:center;padding:28px 16px;color:var(--muted);font-size:13px;line-height:1.65;
+}
+
+/* ---------- 可选访问口令锁屏页 ---------- */
+.auth-lock{
+  position:fixed;inset:0;z-index:90;background:var(--bg);
+  display:flex;align-items:center;justify-content:center;padding:20px;
+}
+.auth-lock-card{
+  width:min(100%,380px);background:var(--card);border:1px solid var(--line);
+  border-radius:18px;padding:28px 24px 24px;box-shadow:var(--shadow-lg);
+}
+.auth-lock-hd{
+  display:flex;flex-direction:column;align-items:center;text-align:center;margin-bottom:20px;
+}
+.auth-lock-hd .brand-icon{width:52px;height:52px;border-radius:14px;margin-bottom:12px}
+.auth-lock-hd h1{font-size:17px;font-weight:700;color:var(--txt);margin-bottom:4px}
+.auth-lock-hd p{font-size:12.5px;color:var(--muted);line-height:1.5}
+.auth-lock-foot{
+  margin-top:14px;text-align:center;font-size:11.5px;color:var(--muted);line-height:1.55;
+}
+
 /* ---------- Spinner & Toast ---------- */
 .spin{
   width:15px;height:15px;border-radius:50%;
@@ -605,7 +647,8 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   .btn-text-desktop{display:none}
   .alert-banner{flex-direction:column;align-items:stretch;gap:8px}
   .alert-banner .btn{width:100%}
-  .sec-hd .btn-batch{width:100%;margin-top:4px;padding:10px 14px;font-size:13.5px}
+  .sec-hd .sec-ops{width:100%;margin-top:4px}
+  .sec-hd .sec-ops .btn{flex:1;padding:9px 10px;font-size:13px}
   .acc-top{flex-direction:column;align-items:stretch;gap:10px}
   .acc-name{max-width:100%}
   .acc-ops{width:100%;justify-content:space-between}
@@ -645,6 +688,12 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         </svg>
         <span>设置</span>
       </button>
+      <button class="icon-btn" id="btnTopLock" type="button" title="退出登录并锁屏" aria-label="退出登录并锁屏" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+      </button>
     </div>
   </header>
 
@@ -680,10 +729,15 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <span>我的账号</span>
         <span class="sec-count" id="accCount">0</span>
       </div>
-      <button class="btn sm btn-batch" id="btnCheckinAll" type="button">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-        <span id="btnCheckinAllText">一键签到全部</span>
-      </button>
+      <div class="sec-ops">
+        <button class="btn sm outline" id="btnCheckValidAll" type="button">
+          <span id="btnCheckValidAllText">检测全部</span>
+        </button>
+        <button class="btn sm btn-batch" id="btnCheckinAll" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span id="btnCheckinAllText">一键签到全部</span>
+        </button>
+      </div>
     </div>
     <div id="accountContainer">
       <div class="card empty-card">
@@ -766,7 +820,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   <footer class="foot">
     <span>本地加密直连官方 · 凭据仅存本机(0600)</span>
     <span>·</span>
-    <span id="footVer">v1.2.2</span>
+    <span id="footVer">v1.2.3</span>
     <span>·</span>
     <button class="foot-link" id="btnFootFeedback" type="button" title="点击复制反馈邮箱">问题反馈：<span id="footEmail">1182248344@qq.com</span></button>
     <span id="footRepoSep" hidden>·</span>
@@ -882,7 +936,64 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <div class="inline-msg" id="notifyTestResult" hidden></div>
       </div>
 
-      <!-- 4. 手动导入 / 运行日志 / 关于 -->
+      <!-- 4. 访问安全（可选 Web 口令） -->
+      <div class="drawer-sec">
+        <div class="drawer-sec-title">
+          <span>访问安全（可选口令）</span>
+          <span class="badge muted" id="authStatusBadge">未开启（默认）</span>
+        </div>
+        <div class="help-text" style="margin-top:0;margin-bottom:11px">默认关闭，适合纯局域网场景；若经公网或反向代理访问，建议开启 Web 口令保护。</div>
+
+        <!-- 未开启时：设置新口令 -->
+        <div id="authSetupPane">
+          <div class="field">
+            <div class="field-label"><span>设置访问口令（至少 6 位）</span></div>
+            <div class="input-group">
+              <input class="input" type="password" id="authNewPwd" autocomplete="new-password" placeholder="输入 6–128 位口令">
+              <button class="eye-btn" type="button" data-eye="authNewPwd" aria-label="显示或隐藏口令">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-label"><span>确认访问口令</span></div>
+            <input class="input" type="password" id="authConfirmPwd" autocomplete="new-password" placeholder="再次输入相同口令">
+          </div>
+          <button class="btn sm" id="btnAuthEnable" type="button">开启口令保护</button>
+        </div>
+
+        <!-- 已开启时：修改 / 关闭 / 退出 -->
+        <div id="authManagePane" hidden>
+          <div class="field">
+            <div class="field-label"><span>当前口令</span></div>
+            <div class="input-group">
+              <input class="input" type="password" id="authCurPwd" autocomplete="current-password" placeholder="修改或关闭口令时必填">
+              <button class="eye-btn" type="button" data-eye="authCurPwd" aria-label="显示或隐藏当前口令">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-label"><span>新口令（仅修改时填写）</span></div>
+            <div class="input-group">
+              <input class="input" type="password" id="authChangePwd" autocomplete="new-password" placeholder="输入新的 6–128 位口令">
+              <button class="eye-btn" type="button" data-eye="authChangePwd" aria-label="显示或隐藏新口令">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="row-gap">
+            <button class="btn sm" id="btnAuthChange" type="button">修改口令</button>
+            <button class="btn sm danger-soft" id="btnAuthDisable" type="button">关闭口令</button>
+            <button class="btn sm ghost" id="btnAuthLogout" type="button">退出登录</button>
+          </div>
+        </div>
+
+        <div class="inline-msg" id="authSecMsg" hidden></div>
+        <div class="help-text">如忘记口令，可在 NAS 本地编辑 <code>wps-config.json</code> 将 <code>auth.enabled</code> 设为 <code>false</code> 后重启应用。</div>
+      </div>
+
+      <!-- 5. 手动导入 / 运行日志 / 关于 -->
       <div class="drawer-sec">
         <details class="fold">
           <summary>手动导入 cURL / Cookie（兜底）</summary>
@@ -906,7 +1017,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <div class="row-between" style="padding:8px 2px 0">
           <div style="font-size:12.5px;color:var(--muted)">
             <b style="color:var(--txt)" id="aboutAppName">WPS 签到助手（第三方）</b>
-            <span id="aboutVer" style="margin-left:6px">v1.2.2</span>
+            <span id="aboutVer" style="margin-left:6px">v1.2.3</span>
           </div>
           <div class="row-gap">
             <a class="btn xs ghost" id="btnAboutRepo" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none" hidden>GitHub</a>
@@ -1072,6 +1183,34 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 
 <div class="toast-wrap" aria-live="polite"><div class="toast" id="toastEl"></div></div>
 
+<!-- ==================== 可选访问口令锁屏遮罩 ==================== -->
+<div class="auth-lock" id="authLockScreen" hidden>
+  <div class="auth-lock-card" role="dialog" aria-modal="true" aria-labelledby="lockAppName">
+    <div class="auth-lock-hd">
+      <div class="brand-icon">
+        <img src="images/icon_64.png" alt="应用图标" id="lockBrandImg">
+        <svg id="lockBrandSvg" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+      </div>
+      <h1 id="lockAppName">WPS 签到助手（第三方）</h1>
+      <p>已开启访问口令保护，请输入口令解锁</p>
+    </div>
+    <div class="field">
+      <div class="input-group">
+        <input class="input" type="password" id="lockPwdInput" autocomplete="current-password" placeholder="请输入访问口令">
+        <button class="eye-btn" type="button" data-eye="lockPwdInput" aria-label="显示或隐藏口令">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="inline-msg err" id="lockErrBox" hidden style="margin-top:0;margin-bottom:12px"></div>
+    <button class="btn" id="btnLockSubmit" type="button" style="width:100%">解锁进入</button>
+    <div class="auth-lock-foot">如忘记口令，可在 NAS 本地将配置 <code>auth.enabled</code> 改为 <code>false</code> 后重启应用。</div>
+  </div>
+</div>
+
 <script>
 (function(){
   "use strict";
@@ -1124,10 +1263,11 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   };
 
   var STATE = {
-    version: "1.2.2",
+    version: "1.2.3",
     app_name: "WPS 签到助手（第三方）",
     feedback_email: "1182248344@qq.com",
     repo_url: "",
+    auth_enabled: false,
     today: "",
     auto_sign: true,
     auto_time: "07:30",
@@ -1151,9 +1291,11 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   var activeJobId = null;      // 当前跟踪的异步签到任务 ID
   var statePollTimer = null;
   var drawerOpen = false;
+  var authLocked = false;
   var openMenuAccId = null;
   var confirmCallback = null;
   var copyModalText = "";
+  var recordModalCtx = { accId: "", tab: "logs" };
 
   // 扫码 / 导入弹窗状态
   var authCtx = {
@@ -1190,13 +1332,22 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     toastTimer = setTimeout(function(){ el.className = "toast"; }, 2800);
   }
 
+  function normalizeRelUrl(url){
+    var u = String(url || "").trim();
+    if(!u) return "";
+    if(/^(https?:|javascript:|data:|\/\/)/i.test(u)) return "";
+    if(u.indexOf("./") === 0) return u;
+    return "./" + u.replace(/^\/+/, "");
+  }
+
   function apiRequest(method, url, body){
-    var opts = { method: method, headers: {} };
+    var reqUrl = normalizeRelUrl(url) || url;
+    var opts = { method: method, headers: {}, credentials: "same-origin" };
     if(method !== "GET" && method !== "HEAD"){
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body == null ? {} : body);
     }
-    return fetch(url, opts).then(function(res){
+    return fetch(reqUrl, opts).then(function(res){
       return res.text().then(function(txt){
         var data = null;
         try { data = txt ? JSON.parse(txt) : {}; }
@@ -1204,6 +1355,9 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         if(typeof data !== "object" || data === null) data = { ok: res.ok, data: data };
         if(typeof data.ok === "undefined") data.ok = res.ok;
         data._status = res.status;
+        if(res.status === 401 && data.auth_required){
+          enterLockedState(data.msg || "请先输入访问口令登录");
+        }
         return data;
       });
     }).catch(function(err){
@@ -1354,11 +1508,13 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   /* ==================== 主界面渲染 ==================== */
   function renderTopbar(){
     var appName = STATE.app_name || "WPS 签到助手（第三方）";
-    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.2";
+    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.3";
     $("appTitle").textContent = appName;
+    $("lockAppName").textContent = appName;
     $("aboutAppName").textContent = appName;
     $("aboutVer").textContent = ver;
     $("footVer").textContent = ver;
+    $("btnTopLock").hidden = !STATE.auth_enabled;
     document.title = appName;
 
     var email = STATE.feedback_email || "1182248344@qq.com";
@@ -1492,6 +1648,9 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 
     var jobRunning = !!(STATE.running_job && STATE.running_job.status === "running") || !!activeOps.all;
     var pendingCount = accs.filter(function(a){ return !a.today_signed && !isAccountExpired(a); }).length;
+    var checkAllBtn = $("btnCheckValidAll");
+    checkAllBtn.disabled = !!activeOps.checkAll || jobRunning;
+    $("btnCheckValidAllText").textContent = activeOps.checkAll ? "检测中…" : "检测全部";
     var batchBtn = $("btnCheckinAll");
     batchBtn.disabled = jobRunning;
     if(jobRunning){
@@ -1590,6 +1749,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
                   '<button type="button" data-act="rename" data-id="' + esc(aid) + '">修改备注名</button>' +
                   '<button type="button" data-act="check-one" data-id="' + esc(aid) + '">检测有效性</button>' +
                   '<button type="button" data-act="view-logs" data-id="' + esc(aid) + '">查看本次日志</button>' +
+                  '<button type="button" data-act="view-history" data-id="' + esc(aid) + '">近 14 天记录</button>' +
                   '<hr>' +
                   '<button type="button" class="danger" data-act="delete-acc" data-id="' + esc(aid) + '">删除账号</button>' +
                 "</div>" +
@@ -1687,7 +1847,178 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     $("setDingSecret").type = "password";
     $("notifyTestResult").hidden = true;
     updateNotifyChannelUI();
+    updateAuthSettingsUI();
     renderRecentLogs();
+  }
+
+  function updateAuthSettingsUI(){
+    var enabled = !!STATE.auth_enabled;
+    var badge = $("authStatusBadge");
+    badge.textContent = enabled ? "已开启保护" : "未开启（默认）";
+    badge.className = "badge " + (enabled ? "ok" : "muted");
+    $("authSetupPane").hidden = enabled;
+    $("authManagePane").hidden = !enabled;
+    $("authNewPwd").value = "";
+    $("authConfirmPwd").value = "";
+    $("authCurPwd").value = "";
+    $("authChangePwd").value = "";
+    $("authSecMsg").hidden = true;
+  }
+
+  function showAuthSecMsg(msg, kind){
+    var box = $("authSecMsg");
+    box.className = "inline-msg " + (kind || "");
+    box.textContent = msg || "";
+    box.hidden = !msg;
+  }
+
+  function enableAuthPassword(){
+    var p1 = $("authNewPwd").value;
+    var p2 = $("authConfirmPwd").value;
+    if(!p1 || p1.length < 6){
+      showAuthSecMsg("口令长度不能少于 6 位", "err");
+      return;
+    }
+    if(p1 !== p2){
+      showAuthSecMsg("两次输入的口令不一致，请核对", "err");
+      return;
+    }
+    var btn = $("btnAuthEnable");
+    btn.disabled = true;
+    apiRequest("POST", "./api/auth/password", { action: "set", new_password: p1 }).then(function(d){
+      btn.disabled = false;
+      if(!d.ok){
+        showAuthSecMsg(d.msg || "开启失败", "err");
+        return;
+      }
+      STATE.auth_enabled = true;
+      renderTopbar();
+      updateAuthSettingsUI();
+      showAuthSecMsg(d.msg || "已开启 Web 访问口令保护", "ok");
+      toast("已开启 Web 访问口令保护", "ok");
+    });
+  }
+
+  function changeAuthPassword(){
+    var cur = $("authCurPwd").value;
+    var next = $("authChangePwd").value;
+    if(!cur){
+      showAuthSecMsg("请先输入当前口令", "err");
+      return;
+    }
+    if(!next || next.length < 6){
+      showAuthSecMsg("新口令长度不能少于 6 位", "err");
+      return;
+    }
+    var btn = $("btnAuthChange");
+    btn.disabled = true;
+    apiRequest("POST", "./api/auth/password", {
+      action: "set",
+      current_password: cur,
+      new_password: next
+    }).then(function(d){
+      btn.disabled = false;
+      if(!d.ok){
+        showAuthSecMsg(d.msg || "修改口令失败", "err");
+        return;
+      }
+      updateAuthSettingsUI();
+      showAuthSecMsg(d.msg || "访问口令已修改", "ok");
+      toast("访问口令已修改", "ok");
+    });
+  }
+
+  function disableAuthPassword(){
+    var cur = $("authCurPwd").value;
+    if(!cur){
+      showAuthSecMsg("请先输入当前口令后再关闭口令保护", "err");
+      return;
+    }
+    openConfirm({
+      title: "关闭访问口令保护",
+      desc: "确认关闭 Web 访问口令保护？关闭后可直接访问管理页面（建议仅在局域网环境使用）。",
+      okText: "确认关闭",
+      onOk: function(){
+        var btn = $("btnAuthDisable");
+        btn.disabled = true;
+        apiRequest("POST", "./api/auth/password", {
+          action: "disable",
+          current_password: cur
+        }).then(function(d){
+          btn.disabled = false;
+          if(!d.ok){
+            showAuthSecMsg(d.msg || "关闭口令失败", "err");
+            return;
+          }
+          STATE.auth_enabled = false;
+          renderTopbar();
+          updateAuthSettingsUI();
+          showAuthSecMsg(d.msg || "已关闭 Web 访问口令保护", "ok");
+          toast("已关闭访问口令保护", "ok");
+        });
+      }
+    });
+  }
+
+  function enterLockedState(msg){
+    if(statePollTimer){ clearTimeout(statePollTimer); statePollTimer = null; }
+    authLocked = true;
+    STATE.auth_enabled = true;
+    STATE.accounts = [];
+    STATE.recent_logs = [];
+    STATE.running_job = null;
+    closeSettingsDrawer();
+    closeAuthModal();
+    closeRenameModal();
+    closeTextModal();
+    closeConfirm();
+    $("lockAppName").textContent = STATE.app_name || "WPS 签到助手（第三方）";
+    $("lockPwdInput").value = "";
+    $("lockErrBox").hidden = !msg;
+    $("lockErrBox").textContent = msg || "";
+    $("authLockScreen").hidden = false;
+    setTimeout(function(){ $("lockPwdInput").focus(); }, 30);
+  }
+
+  function exitLockedState(){
+    authLocked = false;
+    $("authLockScreen").hidden = true;
+    $("lockPwdInput").value = "";
+    $("lockErrBox").hidden = true;
+  }
+
+  function submitUnlock(){
+    var pwd = $("lockPwdInput").value;
+    var errBox = $("lockErrBox");
+    if(!pwd){
+      errBox.textContent = "请输入访问口令";
+      errBox.hidden = false;
+      return;
+    }
+    var btn = $("btnLockSubmit");
+    btn.disabled = true;
+    btn.textContent = "验证中…";
+    errBox.hidden = true;
+    apiRequest("POST", "./api/auth/login", { password: pwd }).then(function(d){
+      btn.disabled = false;
+      btn.textContent = "解锁进入";
+      if(!d.ok){
+        errBox.textContent = d.msg || "口令错误，请重试";
+        errBox.hidden = false;
+        $("lockPwdInput").select();
+        return;
+      }
+      exitLockedState();
+      toast("解锁成功", "ok");
+      fetchState().then(schedulePoll);
+    });
+  }
+
+  function doLogout(){
+    apiRequest("POST", "./api/auth/logout", {}).then(function(){
+      toast("已退出登录");
+      enterLockedState("");
+    });
   }
 
   function openSettingsDrawer(){
@@ -1707,7 +2038,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       auto_sign: $("setAutoSign").checked,
       auto_time: $("setAutoTime").value || "07:30"
     };
-    apiRequest("POST", "/api/settings", payload).then(function(d){
+    apiRequest("POST", "./api/settings", payload).then(function(d){
       if(!d.ok){
         toast(d.msg || "保存自动签到设置失败", "err");
         return;
@@ -1728,7 +2059,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   function saveRetrySettings(){
     var rc = parseInt($("setRetryCount").value, 10);
     if(isNaN(rc) || rc < 0) rc = 2;
-    apiRequest("POST", "/api/settings", { retry_count: rc }).then(function(d){
+    apiRequest("POST", "./api/settings", { retry_count: rc }).then(function(d){
       if(!d.ok){ toast(d.msg || "保存失败", "err"); return; }
       STATE.retry_count = rc;
       renderTopbar();
@@ -1763,7 +2094,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     btnTest.disabled = true;
     resBox.hidden = true;
 
-    apiRequest("POST", "/api/settings", { notify: notify }).then(function(d){
+    apiRequest("POST", "./api/settings", { notify: notify }).then(function(d){
       if(!d.ok){
         btnSave.disabled = false;
         btnTest.disabled = false;
@@ -1790,7 +2121,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         var testBody = { channel: notify.channel };
         if(rawTarget) testBody.target = rawTarget;
         if(notify.channel === "dingtalk" && rawSecret) testBody.dingtalk_secret = rawSecret;
-        return apiRequest("POST", "/api/notify/test", testBody).then(function(td){
+        return apiRequest("POST", "./api/notify/test", testBody).then(function(td){
           btnSave.disabled = false;
           btnTest.disabled = false;
           resBox.className = "inline-msg " + (td.ok ? "ok" : "err");
@@ -1822,7 +2153,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(draftTarget || draftSecret){
       return;
     }
-    apiRequest("POST", "/api/settings", {
+    apiRequest("POST", "./api/settings", {
       notify: { channel: ch, enabled: enabled, only_on_error: onlyErr }
     }).then(function(d){
       if(!d.ok){
@@ -1845,7 +2176,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       okText: "确认清空",
       onOk: function(){
         var notify = isDing ? { clear_dingtalk_secret: true } : { clear_target: true };
-        apiRequest("POST", "/api/settings", { notify: notify }).then(function(d){
+        apiRequest("POST", "./api/settings", { notify: notify }).then(function(d){
           if(!d.ok){ toast(d.msg || "清空失败", "err"); return; }
           fetchState().then(function(){
             if(isDing) $("setDingSecret").value = "";
@@ -1861,7 +2192,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   /* ==================== 状态拉取与自适应轮询 ==================== */
   function schedulePoll(){
     if(statePollTimer) clearTimeout(statePollTimer);
-    if(document.hidden) return;
+    if(document.hidden || authLocked) return;
     var delay = hasActiveWork() ? 2500 : 30000;
     statePollTimer = setTimeout(function(){
       pollTick();
@@ -1869,11 +2200,13 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   }
 
   function pollTick(){
+    if(authLocked) return;
     var jobPromise = activeJobId
-      ? apiRequest("GET", "/api/jobs/" + encodeURIComponent(activeJobId))
+      ? apiRequest("GET", "./api/jobs/" + encodeURIComponent(activeJobId))
       : Promise.resolve(null);
 
     Promise.all([fetchState(), jobPromise]).then(function(arr){
+      if(authLocked) return;
       var jobRes = arr[1];
       if(activeJobId && jobRes){
         var st = jobRes.status || (jobRes.job && jobRes.job.status) || "";
@@ -1902,15 +2235,18 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   }
 
   function fetchState(){
-    return apiRequest("GET", "/api/state").then(function(d){
+    return apiRequest("GET", "./api/state").then(function(d){
       if(!d || d.ok === false){
-        $("appSubtitle").textContent = (d && d.msg) ? d.msg : "无法连接服务，请稍后重试";
+        if(!authLocked){
+          $("appSubtitle").textContent = (d && d.msg) ? d.msg : "无法连接服务，请稍后重试";
+        }
         return d;
       }
       if(d.version) STATE.version = d.version;
       if(d.app_name) STATE.app_name = d.app_name;
       if(typeof d.feedback_email === "string" && d.feedback_email) STATE.feedback_email = d.feedback_email;
       if(typeof d.repo_url === "string") STATE.repo_url = d.repo_url;
+      if(typeof d.auth_enabled === "boolean") STATE.auth_enabled = d.auth_enabled;
       if(d.today) STATE.today = d.today;
       if(typeof d.auto_sign === "boolean") STATE.auto_sign = d.auto_sign;
       if(d.auto_time) STATE.auto_time = d.auto_time;
@@ -1943,7 +2279,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(!id || activeOps["sign:" + id]) return;
     activeOps["sign:" + id] = true;
     renderAccounts();
-    apiRequest("POST", "/api/checkin/" + encodeURIComponent(id), {}).then(function(d){
+    apiRequest("POST", "./api/checkin/" + encodeURIComponent(id), {}).then(function(d){
       if(!d.ok){
         delete activeOps["sign:" + id];
         renderAccounts();
@@ -1960,7 +2296,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(activeOps.all) return;
     activeOps.all = true;
     renderAccounts();
-    apiRequest("POST", "/api/checkin/all", {}).then(function(d){
+    apiRequest("POST", "./api/checkin/all", {}).then(function(d){
       if(!d.ok){
         delete activeOps.all;
         renderAccounts();
@@ -1973,12 +2309,40 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     });
   }
 
+  function checkValidAll(){
+    if(activeOps.checkAll) return;
+    var accs = STATE.accounts || [];
+    if(!accs.length){ toast("暂无可检测的账号", "warn"); return; }
+    activeOps.checkAll = true;
+    renderAccounts();
+    toast("正在检测全部 " + accs.length + " 个账号有效性…");
+    apiRequest("POST", "./api/check_valid", {}).then(function(d){
+      delete activeOps.checkAll;
+      if(!d.ok){
+        renderAccounts();
+        toast(d.msg || "批量检测失败", "err");
+        return;
+      }
+      var list = Array.isArray(d.results) ? d.results : [];
+      var okCnt = list.filter(function(r){ return r && r.valid; }).length;
+      var badCnt = list.length - okCnt;
+      if(!list.length){
+        toast(d.msg || "检测完成");
+      } else if(badCnt > 0){
+        toast("检测完成：" + okCnt + " 个有效，" + badCnt + " 个已失效（请重新扫码）", "warn");
+      } else {
+        toast("检测完成：全部 " + okCnt + " 个账号均有效", "ok");
+      }
+      fetchState().then(schedulePoll);
+    });
+  }
+
   function checkValidOne(id){
     if(!id || activeOps["check:" + id]) return;
     activeOps["check:" + id] = true;
     renderAccounts();
     toast("正在检测账号有效性…");
-    apiRequest("POST", "/api/check_valid", { account_id: id }).then(function(d){
+    apiRequest("POST", "./api/check_valid", { account_id: id }).then(function(d){
       delete activeOps["check:" + id];
       var r = d.result || (Array.isArray(d.results) && d.results[0]) || null;
       if(!d.ok){
@@ -2005,7 +2369,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       desc: "确定移除「" + name + "」？本地保存的登录态与历史统计将一并删除，不影响你的 WPS 原账号。",
       okText: "确认删除",
       onOk: function(){
-        apiRequest("DELETE", "/api/accounts/" + encodeURIComponent(id), {}).then(function(d){
+        apiRequest("DELETE", "./api/accounts/" + encodeURIComponent(id), {}).then(function(d){
           if(!d.ok){ toast(d.msg || "删除失败", "err"); return; }
           toast("账号已删除", "ok");
           fetchState();
@@ -2039,7 +2403,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     var btn = $("btnRenameOk");
     btn.disabled = true;
     $("renameErr").hidden = true;
-    apiRequest("PUT", "/api/accounts/" + encodeURIComponent(renameTargetId), { label: label }).then(function(d){
+    apiRequest("PUT", "./api/accounts/" + encodeURIComponent(renameTargetId), { label: label }).then(function(d){
       btn.disabled = false;
       if(!d.ok){
         $("renameErr").textContent = d.msg || "改名失败";
@@ -2052,24 +2416,103 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     });
   }
 
-  function openAccountLogs(id){
+  function historyToPlain(hist){
+    return (hist || []).map(function(item){
+      var st = item.status === "ok" ? "成功" : (item.status === "auth_failed" ? "失效" : "异常");
+      var parts = [item.date + (item.time ? " " + item.time : ""), "[" + st + "]"];
+      if(item.integral != null) parts.push("积分 " + item.integral + (item.delta > 0 ? " (+" + item.delta + ")" : ""));
+      if(item.days > 0) parts.push("连续 " + item.days + " 天");
+      if(item.lingxi_credits != null) parts.push("灵犀智点 " + item.lingxi_credits);
+      if(item.summary) parts.push(item.summary);
+      if(Array.isArray(item.rewards) && item.rewards.length) parts.push("奖品：" + item.rewards.join("、"));
+      return parts.join(" · ");
+    }).join("\n");
+  }
+
+  function renderHistoryHtml(hist){
+    if(!hist || !hist.length){
+      return '<div class="hist-empty">暂无近 14 天签到记录。<br>完成一次签到后，系统会自动按日期归档每日积分、连续天数与奖品明细。</div>';
+    }
+    var html = '<div class="hist-list">';
+    for(var i = 0; i < hist.length; i++){
+      var h = hist[i] || {};
+      var badgeCls = h.status === "ok" ? "ok" : (h.status === "auth_failed" ? "bad" : "warn");
+      var badgeTxt = h.status === "ok" ? "签到成功" : (h.status === "auth_failed" ? "登录失效" : "网络异常");
+      var ms = [];
+      if(h.integral != null){
+        var dHtml = (typeof h.delta === "number" && h.delta > 0) ? ' <span class="delta">+' + esc(h.delta) + "</span>" : "";
+        ms.push('<span>积分 <b>' + esc(h.integral) + "</b>" + dHtml + "</span>");
+      }
+      if(h.days != null && Number(h.days) > 0){
+        ms.push('<span>连续 <b>' + esc(h.days) + "</b> 天</span>");
+      }
+      if(h.lingxi_credits != null){
+        ms.push('<span>灵犀智点 <b>' + esc(h.lingxi_credits) + "</b></span>");
+      }
+      var rwHtml = (Array.isArray(h.rewards) && h.rewards.length)
+        ? '<div class="rewards" style="margin-top:6px">' + h.rewards.map(renderRewardChip).join("") + "</div>"
+        : "";
+      html +=
+        '<div class="hist-item">' +
+          '<div class="hist-top">' +
+            '<div><span class="hist-date">' + esc(h.date || "") + '</span>' +
+              (h.time ? '<span class="hist-time">' + esc(h.time) + "</span>" : "") +
+            "</div>" +
+            '<span class="badge ' + badgeCls + '">' + badgeTxt + "</span>" +
+          "</div>" +
+          (ms.length ? '<div class="hist-metrics">' + ms.join("") + "</div>" : "") +
+          (h.summary ? '<div class="hist-summary">' + esc(h.summary) + "</div>" : "") +
+          rwHtml +
+        "</div>";
+    }
+    html += "</div>";
+    return html;
+  }
+
+  function openAccountRecordModal(id, tab){
     var acc = findAccountById(id);
     if(!acc) return;
+    var activeTab = tab === "history" ? "history" : "logs";
+    recordModalCtx = { accId: id, tab: activeTab };
+    var name = acc.label || acc.nickname || "账号";
     var logs = acc.last_logs || [];
-    $("textModalTitle").textContent = "签到日志 · " + (acc.label || acc.nickname || "账号");
-    $("textModalBody").innerHTML = '<div class="log-viewer">' + renderLogLines(logs) + "</div>";
-    copyModalText = logsToPlain(logs);
-    $("btnTextModalCopy").hidden = !logs.length;
+    var hist = acc.history || [];
+    $("textModalTitle").textContent = (activeTab === "history" ? "近 14 天记录 · " : "签到日志 · ") + name;
+
+    var tabBar =
+      '<div class="seg" style="margin-bottom:12px">' +
+        '<button type="button" class="' + (activeTab === "logs" ? "on" : "") + '" data-act="switch-rec-tab" data-tab="logs">本次签到日志</button>' +
+        '<button type="button" class="' + (activeTab === "history" ? "on" : "") + '" data-act="switch-rec-tab" data-tab="history">近 14 天记录 (' + hist.length + ')</button>' +
+      "</div>";
+
+    if(activeTab === "history"){
+      $("textModalBody").innerHTML = tabBar + renderHistoryHtml(hist);
+      copyModalText = historyToPlain(hist);
+      $("btnTextModalCopy").hidden = !hist.length;
+    } else {
+      $("textModalBody").innerHTML = tabBar + '<div class="log-viewer">' + renderLogLines(logs) + "</div>";
+      copyModalText = logsToPlain(logs);
+      $("btnTextModalCopy").hidden = !logs.length;
+    }
     $("textModal").hidden = false;
   }
 
+  function openAccountLogs(id){
+    openAccountRecordModal(id, "logs");
+  }
+
+  function openAccountHistory(id){
+    openAccountRecordModal(id, "history");
+  }
+
   function openChangelogModal(){
+    recordModalCtx = { accId: "", tab: "logs" };
     $("textModalTitle").textContent = "关于与更新摘要";
     $("textModalBody").innerHTML = '<div style="text-align:center;padding:24px"><span class="spin lg"></span></div>';
     copyModalText = "";
     $("btnTextModalCopy").hidden = true;
     $("textModal").hidden = false;
-    fetch("/api/changelog").then(function(res){
+    fetch("./api/changelog", { credentials: "same-origin" }).then(function(res){
       var ct = res.headers.get("content-type") || "";
       return res.text().then(function(txt){
         if(ct.indexOf("application/json") !== -1){
@@ -2090,6 +2533,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   function closeTextModal(){
     $("textModal").hidden = true;
     copyModalText = "";
+    recordModalCtx = { accId: "", tab: "logs" };
   }
 
   /* ==================== 确认弹窗 ==================== */
@@ -2118,7 +2562,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(authCtx.sid){
       var sid = authCtx.sid;
       authCtx.sid = "";
-      apiRequest("POST", "/api/login/qr/cancel", { sid: sid });
+      apiRequest("POST", "./api/login/qr/cancel", { sid: sid });
     }
   }
 
@@ -2201,7 +2645,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       label: authCtx.mode === "add" ? $("qrLabelInput").value.trim() : authCtx.accountLabel
     };
 
-    apiRequest("POST", "/api/login/qr/start", reqBody).then(function(d){
+    apiRequest("POST", "./api/login/qr/start", reqBody).then(function(d){
       if(!authCtx.open || authCtx.tab !== "qr" || authCtx.channel !== channel) return;
       if(!d.ok || !d.sid || !d.qr_image_url){
         $("qrLoading").hidden = true;
@@ -2225,7 +2669,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         $("qrOverlayText").textContent = "二维码图片加载失败";
         $("qrOverlay").hidden = false;
       };
-      img.src = d.qr_image_url;
+      img.src = normalizeRelUrl(d.qr_image_url);
 
       $("qrStatusText").textContent = channel === "wechat_mp"
         ? "请使用微信扫一扫小程序码"
@@ -2304,7 +2748,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(!authCtx.open || authCtx.tab !== "qr" || !authCtx.sid || authCtx.polling) return;
     var sid = authCtx.sid;
     authCtx.polling = true;
-    apiRequest("GET", "/api/login/qr/poll?sid=" + encodeURIComponent(sid)).then(function(d){
+    apiRequest("GET", "./api/login/qr/poll?sid=" + encodeURIComponent(sid)).then(function(d){
       authCtx.polling = false;
       if(!authCtx.open || authCtx.tab !== "qr" || authCtx.sid !== sid) return;
 
@@ -2357,7 +2801,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(btn) btn.textContent = "登录中…";
     $("qrAlertBox").hidden = true;
     var sid = authCtx.sid;
-    apiRequest("POST", "/api/login/qr/select", { sid: sid, uid: uid }).then(function(d){
+    apiRequest("POST", "./api/login/qr/select", { sid: sid, uid: uid }).then(function(d){
       if(!authCtx.open || authCtx.sid !== sid) return;
       var st = d.state || "";
       if(st === "success" || d.account){
@@ -2391,7 +2835,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 
     // 若用户在扫码弹窗填了自定义备注，且后端未采用该备注，则顺手更新一次
     var renamePromise = (labelInput && acc && acc.id && acc.label !== labelInput)
-      ? apiRequest("PUT", "/api/accounts/" + encodeURIComponent(acc.id), { label: labelInput })
+      ? apiRequest("PUT", "./api/accounts/" + encodeURIComponent(acc.id), { label: labelInput })
       : Promise.resolve();
 
     renamePromise.then(function(){
@@ -2416,8 +2860,8 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 
     var isReauth = authCtx.mode === "reauth" && authCtx.accountId;
     var req = isReauth
-      ? apiRequest("PUT", "/api/accounts/" + encodeURIComponent(authCtx.accountId), { cookie: cookie })
-      : apiRequest("POST", "/api/accounts", {
+      ? apiRequest("PUT", "./api/accounts/" + encodeURIComponent(authCtx.accountId), { cookie: cookie })
+      : apiRequest("POST", "./api/accounts", {
           cookie: cookie,
           label: $("manualLabelInput").value.trim()
         });
@@ -2459,7 +2903,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     STATE.tasks_config = nextCfg;
     renderTasks();
 
-    apiRequest("POST", "/api/settings", { tasks_config: nextCfg }).then(function(d){
+    apiRequest("POST", "./api/settings", { tasks_config: nextCfg }).then(function(d){
       delete activeOps["task:" + key];
       input.disabled = false;
       if(!d.ok){
@@ -2473,21 +2917,26 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   }
 
   /* ==================== 事件绑定 ==================== */
-  // 品牌图标自适应：先相对路径 images/icon_64.png，失败尝 /images/icon_64.png，再降级内联 SVG
+  // 品牌图标自适应：始终使用相对路径兼容反向代理子路径，失败降级内联 SVG
   $("brandImg").addEventListener("error", function(){
     var img = $("brandImg");
-    if(!img.getAttribute("data-tried-abs")){
-      img.setAttribute("data-tried-abs", "1");
-      img.src = "/images/icon_64.png";
+    if(!img.getAttribute("data-tried-alt")){
+      img.setAttribute("data-tried-alt", "1");
+      img.src = "./icon_64.png";
       return;
     }
     img.hidden = true;
     $("brandSvg").hidden = false;
   });
+  $("lockBrandImg").addEventListener("error", function(){
+    $("lockBrandImg").hidden = true;
+    $("lockBrandSvg").hidden = false;
+  });
 
   // 顶栏与底部按钮
   $("btnTopAdd").addEventListener("click", function(){ openAuthModal({ tab: "qr" }); });
   $("btnTopSettings").addEventListener("click", openSettingsDrawer);
+  $("btnTopLock").addEventListener("click", doLogout);
   $("btnBottomSettings").addEventListener("click", openSettingsDrawer);
   $("btnCloseSettings").addEventListener("click", closeSettingsDrawer);
   $("settingsDrawer").addEventListener("click", function(e){
@@ -2505,8 +2954,22 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     });
   });
 
-  // 一键签到全部
+  // 全部检测 & 一键签到全部
+  $("btnCheckValidAll").addEventListener("click", checkValidAll);
   $("btnCheckinAll").addEventListener("click", startCheckinAll);
+
+  // 可选访问口令事件
+  $("btnAuthEnable").addEventListener("click", enableAuthPassword);
+  $("btnAuthChange").addEventListener("click", changeAuthPassword);
+  $("btnAuthDisable").addEventListener("click", disableAuthPassword);
+  $("btnAuthLogout").addEventListener("click", doLogout);
+  $("btnLockSubmit").addEventListener("click", submitUnlock);
+  $("lockPwdInput").addEventListener("keydown", function(e){
+    if(e.key === "Enter") submitUnlock();
+  });
+  $("authConfirmPwd").addEventListener("keydown", function(e){
+    if(e.key === "Enter") enableAuthPassword();
+  });
 
   // 任务开关委托
   $("taskCard").addEventListener("change", function(e){
@@ -2574,12 +3037,19 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         selectQrCandidate(actEl.getAttribute("data-uid") || "", actEl);
         return;
       }
+      if(act === "switch-rec-tab"){
+        if(recordModalCtx.accId){
+          openAccountRecordModal(recordModalCtx.accId, actEl.getAttribute("data-tab") || "logs");
+        }
+        return;
+      }
       // 其余菜单动作触发后关闭下拉菜单
       if(openMenuAccId){ openMenuAccId = null; renderAccounts(); }
       if(act === "sign-one"){ startCheckinOne(id); return; }
       if(act === "check-one"){ checkValidOne(id); return; }
       if(act === "rename"){ openRenameModal(id); return; }
       if(act === "view-logs"){ openAccountLogs(id); return; }
+      if(act === "view-history"){ openAccountHistory(id); return; }
       if(act === "delete-acc"){ deleteAccount(id); return; }
       if(act === "reauth-qr" || act === "reauth-manual"){
         var acc = findAccountById(id);
@@ -2671,7 +3141,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   // 页面可见性切换与卸载清理
   document.addEventListener("visibilitychange", function(){
     if(!document.hidden){
-      fetchState().then(schedulePoll);
+      if(!authLocked) fetchState().then(schedulePoll);
     } else if(statePollTimer){
       clearTimeout(statePollTimer);
       statePollTimer = null;
@@ -2682,13 +3152,25 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(authCtx.sid && navigator.sendBeacon){
       try {
         var blob = new Blob([JSON.stringify({ sid: authCtx.sid })], { type: "application/json" });
-        navigator.sendBeacon("/api/login/qr/cancel", blob);
+        navigator.sendBeacon("./api/login/qr/cancel", blob);
       } catch(e){}
     }
   });
 
   /* ==================== 初始化 ==================== */
-  fetchState().then(schedulePoll);
+  function initApp(){
+    apiRequest("GET", "./api/auth/status").then(function(st){
+      if(st && st.app_name) STATE.app_name = st.app_name;
+      if(st && st.version) STATE.version = st.version;
+      if(st && st.auth_enabled && !st.authenticated){
+        enterLockedState("");
+        return;
+      }
+      exitLockedState();
+      fetchState().then(schedulePoll);
+    });
+  }
+  initApp();
 })();
 </script>
 </body>

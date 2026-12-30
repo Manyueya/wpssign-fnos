@@ -118,7 +118,7 @@ else:
     if entry.get("allUsers") is not False:
         errors.append("app/ui/config 的 allUsers 应设为 false（仅管理员可见）")
 
-for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_config), ("wizard/upgrade", wiz_upgrade)):
+for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_config)):
     if isinstance(wobj, list):
         port_items = [
             it for step in wobj if isinstance(step, dict)
@@ -129,6 +129,15 @@ for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_confi
             errors.append(f"{wname} 缺少 wizard_port 自定义端口字段")
         elif str(port_items[0].get("initValue") or "") != str(kv.get("service_port") or ""):
             errors.append(f"{wname} wizard_port initValue 与 manifest.service_port 不一致")
+
+if isinstance(wiz_upgrade, list):
+    upg_port_items = [
+        it for step in wiz_upgrade if isinstance(step, dict)
+        for it in (step.get("items") or [])
+        if isinstance(it, dict) and it.get("field") == "wizard_port"
+    ]
+    if upg_port_items:
+        errors.append("wizard/upgrade 不应包含 wizard_port 字段（避免升级时覆盖用户自定义端口）")
 
 if isinstance(wiz_uninstall, list):
     uninst_items = [

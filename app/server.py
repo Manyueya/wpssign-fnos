@@ -16,6 +16,9 @@
 import argparse
 import collections
 import copy
+import hashlib
+import hmac
+from http.cookies import SimpleCookie
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -33,7 +36,7 @@ import notifier
 import wps_api
 import wps_auth
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 APP_NAME = "WPS 签到助手（第三方）"
 FEEDBACK_EMAIL = "1182248344@qq.com"
 REPO_URL = "https://github.com/Manyueya/wpssign-fnos"
@@ -48,6 +51,14 @@ MAX_BODY_BYTES = 256 * 1024
 RECENT_LOGS_MAX = 200
 MAX_JOBS_HISTORY = 50
 MAX_ACCOUNT_LOGS = 120
+MAX_ACCOUNT_HISTORY = 14
+
+SESSION_COOKIE_NAME = "wpssign_session"
+SESSION_TTL_SECONDS = 7 * 86400
+MAX_WEB_SESSIONS = 64
+PBKDF2_ITERATIONS = 200000
+LOGIN_RATE_WINDOW_SECONDS = 60
+LOGIN_MAX_FAILURES = 5
 
 AUTO_JITTER_MAX_SECONDS = max(0, int(os.environ.get("WPSSIGN_JITTER_MAX_SEC", "180")))
 RETRY_DELAY_SECONDS = max(1, int(os.environ.get("WPSSIGN_RETRY_DELAY_SEC", "1800")))
@@ -55,7 +66,7 @@ AUTO_LOOP_INTERVAL_SECONDS = max(0.2, float(os.environ.get("WPSSIGN_LOOP_INTERVA
 
 _HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 _LOG_SECRET_RES = (
-    (re.compile(r"(wps_sid|act_csrf_token|refresh_token|access_token|token|key|sign)=([^;\s&\"']+)", re.I), r"\1=***"),
+    (re.compile(r"(wps_sid|act_csrf_token|refresh_token|access_token|wpssign_session|password|token|key|sign)=([^;\s&\"']+)", re.I), r"\1=***"),
     (re.compile(r"(SEC[A-Za-z0-9]{8,})"), "SEC***"),
     (re.compile(r"(https://[^\s\"']*(?:webhook/send|bot/v2/hook|robot/send|api\.day\.app)/[^\s\"']*)", re.I), "[REDACTED_URL]"),
 )
@@ -184,6 +195,96 @@ def _format_rewards(rewards) -> list:
     return out
 
 
+def _normalize_history_entry(item: dict):
+    if not isinstance(item, dict):
+        return None
+    date_s = str(item.get("date") or "").strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_s):
+        return None
+    st = str(item.get("status") or "").strip()
+    if st not in ("ok", "auth_failed", "transient_error"):
+        return None
+    integral = item.get("integral")
+    try:
+        integral = int(integral) if integral is not None else None
+    except (TypeError, ValueError):
+        integral = None
+    delta = item.get("delta")
+    try:
+        delta = int(delta) if delta is not None else None
+    except (TypeError, ValueError):
+        delta = None
+    try:
+        days = max(0, int(item.get("days") or 0))
+    except (TypeError, ValueError):
+        days = 0
+    lingxi = item.get("lingxi_credits")
+    try:
+        lingxi = int(lingxi) if lingxi is not None else None
+    except (TypeError, ValueError):
+        lingxi = None
+    return {
+        "date": date_s,
+        "time": str(item.get("time") or "").strip()[:16],
+        "status": st,
+        "integral": integral,
+        "delta": delta,
+        "days": days,
+        "lingxi_credits": lingxi,
+        "rewards": _format_rewards(item.get("rewards") or [])[:12],
+        "summary": str(item.get("summary") or "").strip().replace("打卡打卡", "打卡")[:240],
+    }
+
+
+def _normalize_history(history_raw, fallback_acc: dict = None) -> list:
+    by_date = {}
+    if isinstance(history_raw, list):
+        # 顺序遍历，若输入中有重复日期，按靠前优先或靠后优先：
+        # 内部始终将最新记录排在 index 0，因此反向遍历让靠前条目覆盖靠后条目
+        for raw_item in reversed(history_raw):
+            norm = _normalize_history_entry(raw_item)
+            if norm:
+                by_date[norm["date"]] = norm
+
+    # 存量迁移回填：历史为空但已有上次签到记录时自动补 1 条
+    if not by_date and isinstance(fallback_acc, dict):
+        fb_date = str(fallback_acc.get("last_sign_date") or "").strip()
+        fb_status = str(fallback_acc.get("last_sign_status") or "").strip()
+        if fb_date and fb_status in ("ok", "auth_failed", "transient_error"):
+            norm = _normalize_history_entry({
+                "date": fb_date,
+                "time": fallback_acc.get("last_sign_time") or "",
+                "status": fb_status,
+                "integral": fallback_acc.get("last_integral"),
+                "delta": fallback_acc.get("last_delta"),
+                "days": fallback_acc.get("days") or 0,
+                "lingxi_credits": fallback_acc.get("lingxi_credits"),
+                "rewards": fallback_acc.get("last_rewards") or [],
+                "summary": fallback_acc.get("last_summary") or "",
+            })
+            if norm:
+                by_date[norm["date"]] = norm
+
+    ordered = sorted(by_date.values(), key=lambda x: (x["date"], x.get("time") or ""), reverse=True)
+    return ordered[:MAX_ACCOUNT_HISTORY]
+
+
+def _normalize_auth_config(auth_raw) -> dict:
+    a = auth_raw if isinstance(auth_raw, dict) else {}
+    enabled = bool(a.get("enabled"))
+    pw_hash = str(a.get("password_hash") or "").strip()
+    pw_salt = str(a.get("password_salt") or "").strip()
+    if enabled and (not pw_hash or not pw_salt):
+        enabled = False
+    if not enabled:
+        return {"enabled": False, "password_hash": "", "password_salt": ""}
+    return {
+        "enabled": True,
+        "password_hash": pw_hash,
+        "password_salt": pw_salt,
+    }
+
+
 def _normalize_account(acc: dict) -> dict:
     a = dict(acc) if isinstance(acc, dict) else {}
     cookie = str(a.get("cookie") or "")
@@ -214,7 +315,7 @@ def _normalize_account(acc: dict) -> dict:
     if not last_auto_date and last_status == "ok" and a.get("last_sign_date"):
         last_auto_date = str(a.get("last_sign_date") or "")
 
-    return {
+    out = {
         "id": str(a.get("id") or secrets.token_hex(8)),
         "label": str(a.get("label") or "").strip(),
         "uid": uid,
@@ -236,6 +337,8 @@ def _normalize_account(acc: dict) -> dict:
         "last_auto_date": last_auto_date,
         "last_expire_notify_date": str(a.get("last_expire_notify_date") or "").strip(),
     }
+    out["history"] = _normalize_history(a.get("history"), fallback_acc=out)
+    return out
 
 
 def _migrate_cfg(cfg: dict) -> dict:
@@ -262,6 +365,7 @@ def _migrate_cfg(cfg: dict) -> dict:
 
     tasks_config = wps_api.normalize_tasks_config(raw.get("tasks_config"))
     notify_cfg = notifier.migrate_notify_config(raw)
+    auth_cfg = _normalize_auth_config(raw.get("auth"))
 
     return {
         "accounts": accounts,
@@ -270,6 +374,7 @@ def _migrate_cfg(cfg: dict) -> dict:
         "retry_count": retry_count,
         "tasks_config": tasks_config,
         "notify": notify_cfg,
+        "auth": auth_cfg,
     }
 
 
@@ -380,6 +485,156 @@ def read_changelog() -> str:
         return ""
 
 
+# ----------------------------------------------------------------- 可选 Web 访问口令与会话
+
+_auth_lock = threading.Lock()
+_web_sessions = collections.OrderedDict()  # {token: expire_ts}
+_login_failures = {}  # {ip: [ts, ...]}
+
+
+def _hash_password(password: str, salt_hex: str = None) -> tuple:
+    salt = salt_hex or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac(
+        "sha256",
+        str(password).encode("utf-8"),
+        bytes.fromhex(salt),
+        PBKDF2_ITERATIONS,
+    )
+    return dk.hex(), salt
+
+
+def _verify_password(password: str, auth_cfg: dict) -> bool:
+    if not isinstance(auth_cfg, dict) or not auth_cfg.get("enabled"):
+        return True
+    salt = str(auth_cfg.get("password_salt") or "").strip()
+    expected = str(auth_cfg.get("password_hash") or "").strip()
+    if not salt or not expected:
+        return False
+    try:
+        actual, _ = _hash_password(password, salt)
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+def _prune_sessions_locked(now_ts: float = None) -> None:
+    now = now_ts if now_ts is not None else time.time()
+    expired = [tok for tok, exp in _web_sessions.items() if exp <= now]
+    for tok in expired:
+        _web_sessions.pop(tok, None)
+
+
+def _create_web_session() -> str:
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    with _auth_lock:
+        _prune_sessions_locked(now)
+        _web_sessions[token] = now + SESSION_TTL_SECONDS
+        while len(_web_sessions) > MAX_WEB_SESSIONS:
+            _web_sessions.popitem(last=False)
+    return token
+
+
+def _validate_web_session(token: str) -> bool:
+    if not token:
+        return False
+    now = time.time()
+    with _auth_lock:
+        _prune_sessions_locked(now)
+        exp = _web_sessions.get(token)
+        if exp is None or exp <= now:
+            _web_sessions.pop(token, None)
+            return False
+        # 滑动续期，活跃用户 7 天内不掉线
+        _web_sessions[token] = now + SESSION_TTL_SECONDS
+        _web_sessions.move_to_end(token)
+        return True
+
+
+def _revoke_web_session(token: str) -> None:
+    if not token:
+        return
+    with _auth_lock:
+        _web_sessions.pop(token, None)
+
+
+def _clear_web_sessions(keep_token: str = None) -> None:
+    with _auth_lock:
+        if keep_token and keep_token in _web_sessions:
+            exp = _web_sessions[keep_token]
+            _web_sessions.clear()
+            _web_sessions[keep_token] = exp
+        else:
+            _web_sessions.clear()
+
+
+def _reset_auth_runtime() -> None:
+    with _auth_lock:
+        _web_sessions.clear()
+        _login_failures.clear()
+
+
+def _extract_session_token(headers) -> str:
+    raw_cookie = headers.get("Cookie") or ""
+    if not raw_cookie:
+        return ""
+    sc = SimpleCookie()
+    try:
+        sc.load(raw_cookie)
+    except Exception:
+        for seg in raw_cookie.split(";"):
+            seg = seg.strip()
+            if seg.startswith(SESSION_COOKIE_NAME + "="):
+                return seg.split("=", 1)[1].strip()
+        return ""
+    morsel = sc.get(SESSION_COOKIE_NAME)
+    return (morsel.value or "").strip() if morsel is not None else ""
+
+
+def _build_session_cookie_header(token: str, headers, *, clear: bool = False) -> tuple:
+    xfp = (headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+    secure_attr = "; Secure" if xfp == "https" else ""
+    if clear:
+        return (
+            "Set-Cookie",
+            "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax%s" % (SESSION_COOKIE_NAME, secure_attr),
+        )
+    return (
+        "Set-Cookie",
+        "%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax%s"
+        % (SESSION_COOKIE_NAME, token, SESSION_TTL_SECONDS, secure_attr),
+    )
+
+
+def _check_login_rate_limit(client_ip: str) -> bool:
+    ip = str(client_ip or "unknown")
+    now = time.time()
+    cutoff = now - LOGIN_RATE_WINDOW_SECONDS
+    with _auth_lock:
+        arr = [t for t in _login_failures.get(ip, []) if t > cutoff]
+        if arr:
+            _login_failures[ip] = arr
+        else:
+            _login_failures.pop(ip, None)
+        return len(arr) < LOGIN_MAX_FAILURES
+
+
+def _record_login_failure(client_ip: str) -> None:
+    ip = str(client_ip or "unknown")
+    now = time.time()
+    cutoff = now - LOGIN_RATE_WINDOW_SECONDS
+    with _auth_lock:
+        arr = [t for t in _login_failures.get(ip, []) if t > cutoff]
+        arr.append(now)
+        _login_failures[ip] = arr
+
+
+def _clear_login_failures(client_ip: str) -> None:
+    ip = str(client_ip or "unknown")
+    with _auth_lock:
+        _login_failures.pop(ip, None)
+
+
 # ----------------------------------------------------------------- 运行态与异步任务
 
 _acc_locks_guard = threading.Lock()
@@ -388,7 +643,7 @@ _running_accounts = set()
 
 _jobs_lock = threading.Lock()
 _jobs = collections.OrderedDict()
-_active_job_id = None
+_running_job_ids = collections.OrderedDict()  # {job_id: True}
 
 _retry_lock = threading.Lock()
 _retry_state = {}  # {acc_id: {"date": "YYYY-MM-DD", "attempts": int, "next_retry_ts": float}}
@@ -445,6 +700,7 @@ def _account_view(acc: dict, today: str = None, running_ids: set = None) -> dict
         "last_rewards": list(acc.get("last_rewards") or []),
         "last_summary": acc.get("last_summary") or "",
         "last_logs": list(acc.get("last_logs") or []),
+        "history": copy.deepcopy(acc.get("history") or []),
         "running": (acc.get("id") in run_set),
     }
 
@@ -470,14 +726,33 @@ def _compute_next_run_text(cfg: dict) -> str:
     return "预计明天 %s 附近自动签到" % parsed
 
 
+def _cleanup_running_job_ids_locked() -> None:
+    stale = [
+        jid for jid in list(_running_job_ids.keys())
+        if jid not in _jobs or _jobs[jid].get("status") != "running"
+    ]
+    for jid in stale:
+        _running_job_ids.pop(jid, None)
+
+
+def _get_running_jobs_snapshot() -> list:
+    with _jobs_lock:
+        _cleanup_running_job_ids_locked()
+        return [copy.deepcopy(_jobs[jid]) for jid in _running_job_ids.keys()]
+
+
 def _get_running_job_snapshot():
     with _jobs_lock:
-        if not _active_job_id:
+        _cleanup_running_job_ids_locked()
+        if not _running_job_ids:
             return None
-        job = _jobs.get(_active_job_id)
-        if not job or job.get("status") != "running":
-            return None
-        return copy.deepcopy(job)
+        # 优先展示批量任务，其次展示最新创建的运行中任务
+        for jid in reversed(list(_running_job_ids.keys())):
+            j = _jobs[jid]
+            if j.get("trigger") in ("manual_all", "auto", "retry") or len(j.get("account_ids") or []) > 1:
+                return copy.deepcopy(j)
+        last_jid = next(reversed(_running_job_ids))
+        return copy.deepcopy(_jobs[last_jid])
 
 
 def _get_job_snapshot(job_id: str):
@@ -486,37 +761,80 @@ def _get_job_snapshot(job_id: str):
         return copy.deepcopy(job) if job else None
 
 
-def _create_job(acc_ids: list, trigger: str) -> dict:
-    global _active_job_id
-    job_id = "job_" + secrets.token_hex(6)
-    job = {
-        "job_id": job_id,
-        "status": "running",
-        "trigger": trigger,
-        "account_ids": list(acc_ids),
-        "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "finished_at": "",
-        "progress": {
-            "done": 0,
-            "total": len(acc_ids),
-            "percent": 0,
-            "current_id": "",
-            "current_label": "",
-            "message": "准备执行签到任务…",
-        },
-        "summary": "",
-        "results": [],
-    }
+def _get_busy_account_ids_locked() -> set:
+    busy = set()
+    _cleanup_running_job_ids_locked()
+    for jid in _running_job_ids.keys():
+        for aid in (_jobs[jid].get("account_ids") or []):
+            busy.add(aid)
+    return busy
+
+
+def _try_create_job(
+    acc_ids: list,
+    trigger: str,
+    *,
+    reject_if_any_running: bool = False,
+    reject_if_account_busy: bool = False,
+) -> tuple:
+    """在 _jobs_lock 内原子校验并创建异步任务，返回 (created_job, conflict_job)。"""
+    clean_ids = [str(a) for a in (acc_ids or []) if a]
     with _jobs_lock:
+        _cleanup_running_job_ids_locked()
+        if reject_if_any_running and _running_job_ids:
+            first_jid = next(iter(_running_job_ids))
+            return None, copy.deepcopy(_jobs[first_jid])
+
+        if reject_if_account_busy and clean_ids:
+            running_acc_set = _get_running_ids()
+            target_set = set(clean_ids)
+            for jid in _running_job_ids.keys():
+                j = _jobs[jid]
+                if target_set.intersection(j.get("account_ids") or []):
+                    return None, copy.deepcopy(j)
+            if target_set.intersection(running_acc_set):
+                return None, {"job_id": "", "status": "running", "account_ids": list(target_set & running_acc_set)}
+
+        job_id = "job_" + secrets.token_hex(6)
+        job = {
+            "job_id": job_id,
+            "status": "running",
+            "trigger": trigger,
+            "account_ids": list(clean_ids),
+            "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "finished_at": "",
+            "progress": {
+                "done": 0,
+                "total": len(clean_ids),
+                "percent": 0,
+                "current_id": "",
+                "current_label": "",
+                "message": "准备执行签到任务…",
+            },
+            "summary": "",
+            "results": [],
+        }
         _jobs[job_id] = job
+        _running_job_ids[job_id] = True
+        # 仅淘汰已结束的历史任务，绝不淘汰运行中任务
         while len(_jobs) > MAX_JOBS_HISTORY:
-            _jobs.popitem(last=False)
-        _active_job_id = job_id
-    return copy.deepcopy(job)
+            evict_id = None
+            for cand_id in _jobs.keys():
+                if cand_id not in _running_job_ids:
+                    evict_id = cand_id
+                    break
+            if evict_id is None:
+                break
+            _jobs.pop(evict_id, None)
+        return copy.deepcopy(job), None
+
+
+def _create_job(acc_ids: list, trigger: str) -> dict:
+    job, _ = _try_create_job(acc_ids, trigger)
+    return job
 
 
 def _update_job(job_id: str, **updates) -> None:
-    global _active_job_id
     with _jobs_lock:
         job = _jobs.get(job_id)
         if not job:
@@ -524,8 +842,8 @@ def _update_job(job_id: str, **updates) -> None:
         if "progress" in updates and isinstance(updates["progress"], dict):
             job["progress"].update(updates.pop("progress"))
         job.update(updates)
-        if job.get("status") != "running" and _active_job_id == job_id:
-            _active_job_id = None
+        if job.get("status") != "running":
+            _running_job_ids.pop(job_id, None)
 
 
 # ----------------------------------------------------------------- 业务服务层
@@ -863,6 +1181,53 @@ def _execute_account_checkin(acc_id: str, tasks_config: dict) -> dict:
                 a["last_check"] = "%s %s" % (today, now_hm)
             # transient_error 不覆盖 last_sign_date / last_auto_date，保留重试机会且不误标失效
 
+            # 更新近 14 天签到历史记录（按日期去重，倒序保存）
+            hist = list(a.get("history") or [])
+            existing_today = None
+            other_days = []
+            for item in hist:
+                if isinstance(item, dict) and item.get("date") == today:
+                    if existing_today is None:
+                        existing_today = item
+                else:
+                    other_days.append(item)
+
+            if existing_today and existing_today.get("status") == "ok" and status == "transient_error":
+                # 今日已成功签到，偶发重签网络抖动不覆盖今日成功记录
+                merged_entry = existing_today
+            else:
+                merged_rewards = list(formatted_rewards)
+                merged_delta = res.get("delta")
+                if existing_today and existing_today.get("status") == "ok" and status == "ok":
+                    prev_rewards = list(existing_today.get("rewards") or [])
+                    if not merged_rewards and prev_rewards:
+                        merged_rewards = prev_rewards
+                    elif prev_rewards and merged_rewards:
+                        for rw in prev_rewards:
+                            if rw not in merged_rewards:
+                                merged_rewards.append(rw)
+                    prev_delta = existing_today.get("delta")
+                    if isinstance(prev_delta, int) and prev_delta > 0:
+                        if not isinstance(merged_delta, int) or merged_delta <= 0:
+                            merged_delta = prev_delta
+                        else:
+                            merged_delta = prev_delta + merged_delta
+                    if not a.get("last_rewards") and merged_rewards:
+                        a["last_rewards"] = list(merged_rewards)
+
+                merged_entry = {
+                    "date": today,
+                    "time": now_hm,
+                    "status": status,
+                    "integral": a.get("last_integral"),
+                    "delta": merged_delta,
+                    "days": int(a.get("days") or 0),
+                    "lingxi_credits": a.get("lingxi_credits"),
+                    "rewards": merged_rewards,
+                    "summary": summary,
+                }
+            a["history"] = _normalize_history([merged_entry] + other_days)
+
         update_cfg(_persist)
         logger.info("签到结束 id=%s label=%s status=%s summary=%s", acc_id, label, status, summary)
 
@@ -1025,16 +1390,30 @@ def _run_checkin_job_sync(job_id: str, acc_ids: list, trigger: str, notify_title
     return results
 
 
-def start_async_checkin(acc_ids: list, trigger: str, notify_title: str = "") -> dict:
-    """立即创建异步 job 并投递后台线程。"""
-    job = _create_job(acc_ids, trigger)
+def start_async_checkin(
+    acc_ids: list,
+    trigger: str,
+    notify_title: str = "",
+    *,
+    reject_if_any_running: bool = False,
+    reject_if_account_busy: bool = False,
+):
+    """原子创建异步 job 并投递后台线程。冲突时返回 (None, conflict_job)，成功返回 (job, None)。"""
+    job, conflict = _try_create_job(
+        acc_ids,
+        trigger,
+        reject_if_any_running=reject_if_any_running,
+        reject_if_account_busy=reject_if_account_busy,
+    )
+    if job is None:
+        return None, conflict
     t = threading.Thread(
         target=_run_checkin_job_sync,
         args=(job["job_id"], list(acc_ids), trigger, notify_title),
         daemon=True,
     )
     t.start()
-    return job
+    return job, None
 
 
 # ----------------------------------------------------------------- 定时调度线程
@@ -1075,6 +1454,8 @@ def _auto_tick() -> None:
     max_retries = int(cfg.get("retry_count") or 0)
     now_ts = time.time()
     running_ids = _get_running_ids()
+    with _jobs_lock:
+        running_ids = running_ids | _get_busy_account_ids_locked()
     due_ids = []
     is_retry_round = False
 
@@ -1108,7 +1489,10 @@ def _auto_tick() -> None:
 
     trigger = "retry" if is_retry_round else "auto"
     title = "自动重试签到" if is_retry_round else "每日自动签到"
-    job = _create_job(due_ids, trigger)
+    job, conflict = _try_create_job(due_ids, trigger, reject_if_account_busy=True)
+    if job is None:
+        logger.info("定时任务本轮跳过：存在运行中冲突任务 %s", (conflict or {}).get("job_id") or "")
+        return
     results = _run_checkin_job_sync(job["job_id"], due_ids, trigger, notify_title=title)
 
     with _retry_lock:
@@ -1212,12 +1596,16 @@ class Handler(BaseHTTPRequestHandler):
         body: bytes,
         ctype: str = "application/json; charset=utf-8",
         cache_control: str = "no-store",
+        extra_headers: list = None,
     ) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
+        if extra_headers:
+            for hk, hv in extra_headers:
+                self.send_header(hk, hv)
         if self.close_connection:
             self.send_header("Connection", "close")
         # 注意：严禁加 X-Frame-Options: DENY，确保兼容 fnOS 桌面 iframe
@@ -1227,9 +1615,29 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def _json(self, obj: dict, code: int = 200) -> None:
+    def _json(self, obj: dict, code: int = 200, extra_headers: list = None) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self._send_bytes(code, body, "application/json; charset=utf-8", "no-store")
+        self._send_bytes(code, body, "application/json; charset=utf-8", "no-store", extra_headers=extra_headers)
+
+    def _is_authenticated(self, cfg: dict = None) -> bool:
+        c = cfg if cfg is not None else load_cfg()
+        auth_cfg = c.get("auth") or {}
+        if not auth_cfg.get("enabled"):
+            return True
+        token = _extract_session_token(self.headers)
+        return _validate_web_session(token)
+
+    def _require_auth(self) -> bool:
+        cfg = load_cfg()
+        if self._is_authenticated(cfg):
+            return True
+        self.close_connection = True
+        self._json({
+            "ok": False,
+            "auth_required": True,
+            "msg": "已开启访问口令保护，请先输入口令登录",
+        }, 401)
+        return False
 
     def _serve_file(self, path: str, ctype: str, cache_control: str = "no-store") -> None:
         try:
@@ -1326,6 +1734,31 @@ class Handler(BaseHTTPRequestHandler):
             self._serve_file(os.path.join(IMAGES_DIR, "icon_256.png"), "image/png", "public, max-age=3600")
             return
 
+        # 免鉴权健康探活（供 cmd/main 与外部监控检查服务归属，不含任何敏感数据）
+        if path == "/api/health":
+            self._json({
+                "ok": True,
+                "app": "wpssign",
+                "version": APP_VERSION,
+            })
+            return
+
+        # 免鉴权认证状态查询（供前端决定渲染锁屏页还是主界面）
+        if path == "/api/auth/status":
+            cfg = load_cfg()
+            auth_enabled = bool((cfg.get("auth") or {}).get("enabled"))
+            self._json({
+                "ok": True,
+                "auth_enabled": auth_enabled,
+                "authenticated": self._is_authenticated(cfg),
+                "app_name": APP_NAME,
+                "version": APP_VERSION,
+            })
+            return
+
+        if not self._require_auth():
+            return
+
         if path in ("/api/changelog", "/api/version"):
             self._json({
                 "ok": True,
@@ -1347,6 +1780,7 @@ class Handler(BaseHTTPRequestHandler):
                 "app_name": APP_NAME,
                 "feedback_email": FEEDBACK_EMAIL,
                 "repo_url": REPO_URL,
+                "auth_enabled": bool((cfg.get("auth") or {}).get("enabled")),
                 "today": today,
                 "auto_sign": bool(cfg.get("auto_sign")),
                 "auto_time": cfg.get("auto_time") or "07:30",
@@ -1355,6 +1789,7 @@ class Handler(BaseHTTPRequestHandler):
                 "notify": notifier.sanitize_notify_for_ui(cfg.get("notify") or {}),
                 "retry_count": int(cfg.get("retry_count") or 0),
                 "running_job": _get_running_job_snapshot(),
+                "running_jobs": _get_running_jobs_snapshot(),
                 "accounts": [_account_view(a, today, running_ids) for a in (cfg.get("accounts") or [])],
                 "recent_logs": get_recent_logs(),
             })
@@ -1401,8 +1836,115 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+
+        # 未登录拦截：除登录/登出外，其余写接口需先通过可选口令鉴权
+        if path not in ("/api/auth/login", "/api/auth/logout"):
+            if not self._require_auth():
+                return
+
         body = self._read_json_body()
         if body is None:
+            return
+
+        # 0. 可选 Web 访问口令登录 / 登出 / 设置
+        if path == "/api/auth/login":
+            cfg = load_cfg()
+            auth_cfg = cfg.get("auth") or {}
+            if not auth_cfg.get("enabled"):
+                self._json({"ok": True, "auth_enabled": False, "authenticated": True, "msg": "当前未开启访问口令"})
+                return
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            if not _check_login_rate_limit(client_ip):
+                self._json({
+                    "ok": False,
+                    "msg": "口令错误次数过多，请 60 秒后再试",
+                }, 429)
+                return
+            pwd = str(body.get("password") or "")
+            if not pwd or not _verify_password(pwd, auth_cfg):
+                _record_login_failure(client_ip)
+                logger.warning("Web 访问口令验证失败 ip=%s", client_ip)
+                self._json({"ok": False, "msg": "访问口令错误，请重试"}, 401)
+                return
+            _clear_login_failures(client_ip)
+            tok = _create_web_session()
+            cookie_hdr = _build_session_cookie_header(tok, self.headers)
+            logger.info("Web 访问口令登录成功 ip=%s", client_ip)
+            self._json(
+                {"ok": True, "auth_enabled": True, "authenticated": True, "msg": "验证通过"},
+                200,
+                extra_headers=[cookie_hdr],
+            )
+            return
+
+        if path == "/api/auth/logout":
+            tok = _extract_session_token(self.headers)
+            _revoke_web_session(tok)
+            clear_hdr = _build_session_cookie_header("", self.headers, clear=True)
+            self._json({"ok": True, "msg": "已退出登录"}, 200, extra_headers=[clear_hdr])
+            return
+
+        if path == "/api/auth/password":
+            action = str(body.get("action") or "set").strip().lower()
+            cfg = load_cfg()
+            auth_cfg = cfg.get("auth") or {}
+            currently_enabled = bool(auth_cfg.get("enabled"))
+            current_pwd = str(body.get("current_password") or "")
+
+            if action == "disable":
+                if not currently_enabled:
+                    self._json({"ok": True, "auth_enabled": False, "msg": "访问口令当前未开启"})
+                    return
+                if not current_pwd or not _verify_password(current_pwd, auth_cfg):
+                    self._json({"ok": False, "msg": "当前口令不正确，无法关闭口令保护"}, 400)
+                    return
+
+                def _disable_auth(c):
+                    c["auth"] = {"enabled": False, "password_hash": "", "password_salt": ""}
+
+                update_cfg(_disable_auth)
+                _clear_web_sessions()
+                clear_hdr = _build_session_cookie_header("", self.headers, clear=True)
+                logger.info("Web 访问口令保护已关闭")
+                self._json(
+                    {"ok": True, "auth_enabled": False, "msg": "已关闭 Web 访问口令保护"},
+                    200,
+                    extra_headers=[clear_hdr],
+                )
+                return
+
+            if action == "set":
+                new_pwd = str(body.get("new_password") or "")
+                if len(new_pwd) < 6 or len(new_pwd) > 128:
+                    self._json({"ok": False, "msg": "新口令长度需在 6 至 128 个字符之间"}, 400)
+                    return
+                if currently_enabled:
+                    if not current_pwd or not _verify_password(current_pwd, auth_cfg):
+                        self._json({"ok": False, "msg": "当前口令不正确，无法修改"}, 400)
+                        return
+                pw_hash, pw_salt = _hash_password(new_pwd)
+
+                def _enable_auth(c):
+                    c["auth"] = {
+                        "enabled": True,
+                        "password_hash": pw_hash,
+                        "password_salt": pw_salt,
+                    }
+
+                update_cfg(_enable_auth)
+                new_tok = _create_web_session()
+                _clear_web_sessions(keep_token=new_tok)
+                cookie_hdr = _build_session_cookie_header(new_tok, self.headers)
+                msg = "访问口令已修改（其他设备需重新登录）" if currently_enabled else "已开启 Web 访问口令保护"
+                logger.info("Web 访问口令已%s", "修改" if currently_enabled else "开启")
+                self._json(
+                    {"ok": True, "auth_enabled": True, "authenticated": True, "msg": msg},
+                    200,
+                    extra_headers=[cookie_hdr],
+                )
+                return
+
+            self._json({"ok": False, "msg": "不支持的操作类型（仅支持 set / disable）"}, 400)
             return
 
         # 1. 手动导入 / 添加账号（支持 Copy as cURL 与仅 wps_sid 自动补全）
@@ -1578,24 +2120,28 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True, "results": valid_results})
             return
 
-        # 4. 异步签到接口
+        # 4. 异步签到接口（原子防并发竞态）
         if path == "/api/checkin/all":
-            cur = _get_running_job_snapshot()
-            if cur is not None:
-                self._json({
-                    "ok": False,
-                    "job_id": cur["job_id"],
-                    "status": "running",
-                    "msg": "当前已有签到任务正在执行中，请等待完成后再试",
-                }, 409)
-                return
             cfg = load_cfg()
             accounts = cfg.get("accounts") or []
             if not accounts:
                 self._json({"ok": False, "msg": "尚未添加任何账号"}, 400)
                 return
             acc_ids = [a["id"] for a in accounts if a.get("id")]
-            job = start_async_checkin(acc_ids, "manual_all", notify_title="手动一键签到")
+            job, conflict = start_async_checkin(
+                acc_ids,
+                "manual_all",
+                notify_title="手动一键签到",
+                reject_if_any_running=True,
+            )
+            if job is None:
+                self._json({
+                    "ok": False,
+                    "job_id": (conflict or {}).get("job_id") or "",
+                    "status": "running",
+                    "msg": "当前已有签到任务正在执行中，请等待完成后再试",
+                }, 409)
+                return
             self._json({"ok": True, "job_id": job["job_id"], "status": "running"})
             return
 
@@ -1605,10 +2151,18 @@ class Handler(BaseHTTPRequestHandler):
             if _find_account(cfg, acc_id) is None:
                 self._json({"ok": False, "msg": "账号不存在"}, 404)
                 return
-            if acc_id in _get_running_ids():
-                self._json({"ok": False, "msg": "该账号正在签到中，请稍候"}, 409)
+            job, conflict = start_async_checkin(
+                [acc_id],
+                "manual_one",
+                reject_if_account_busy=True,
+            )
+            if job is None:
+                self._json({
+                    "ok": False,
+                    "job_id": (conflict or {}).get("job_id") or "",
+                    "msg": "该账号正在签到中，请稍候",
+                }, 409)
                 return
-            job = start_async_checkin([acc_id], "manual_one")
             self._json({"ok": True, "job_id": job["job_id"], "status": "running"})
             return
 
@@ -1751,6 +2305,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        if not self._require_auth():
+            return
         body = self._read_json_body()
         if body is None:
             return
@@ -1863,6 +2419,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        if not self._require_auth():
+            return
         body = self._read_json_body(allow_empty_without_ct=True)
         if body is None:
             return
@@ -1904,6 +2462,12 @@ def init_runtime(config_file: str) -> None:
     CONFIG_FILE = os.path.abspath(config_file)
     _stop_event.clear()
     reset_cfg_cache()
+    _reset_auth_runtime()
+    with _jobs_lock:
+        _jobs.clear()
+        _running_job_ids.clear()
+    with _retry_lock:
+        _retry_state.clear()
     setup_logging(CONFIG_FILE)
     load_cfg()
     if _qr_manager is not None:

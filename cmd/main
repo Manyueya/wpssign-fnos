@@ -85,6 +85,23 @@ port_ready() {
     return 1
 }
 
+health_ready() {
+    "${PYTHON_BIN}" - "${PORT}" <<'PY' >/dev/null 2>&1
+import json, sys, urllib.request
+
+port = sys.argv[1]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+req = urllib.request.Request(f"http://127.0.0.1:{port}/api/health", method="GET")
+with opener.open(req, timeout=2.0) as resp:
+    if resp.status != 200:
+        sys.exit(1)
+    data = json.loads(resp.read(4096).decode("utf-8"))
+    if data.get("ok") is True and data.get("app") == "wpssign":
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
 status() {
     if [ -f "${PID_FILE}" ]; then
         local pid
@@ -115,30 +132,37 @@ start_process() {
     chmod 600 "${PORT_FILE}" 2>/dev/null || true
     rotate_log_if_needed
 
+    # 启动前检测目标端口是否已被其他服务占用，杜绝端口冲突时误报启动成功
+    if port_ready; then
+        write_temp_log "端口 ${PORT} 已被其他服务占用，请在应用配置中更换其他空闲端口（1024–65535）。"
+        log_msg "ERROR: port ${PORT} is already in use by another process"
+        return 1
+    fi
+
     log_msg "starting wpssign server on port ${PORT} ..."
     "${PYTHON_BIN}" "${APP_DIR}/server.py" --port "${PORT}" --config "${CONFIG_FILE}" >> "${LOG_FILE}" 2>&1 &
     local new_pid=$!
     printf "%s\n" "${new_pid}" > "${PID_FILE}"
 
-    # 15 秒内同时检测进程存活与端口监听就绪，超时或进程提前退出均返回非 0
+    # 15 秒内同时校验进程存活与 /api/health 响应确认服务归属本应用，超时或进程提前退出均返回非 0
     local i=0
-    while [ ${i} -lt 15 ]; do
+    while [ ${i} -lt 30 ]; do
         if ! check_process "${new_pid}"; then
             rm -f "${PID_FILE}"
             write_temp_log "服务进程启动后提前退出（可能是端口 ${PORT} 已被其他服务占用），请在应用配置中更换端口或查看日志：${LOG_FILE}"
             log_msg "ERROR: process ${new_pid} exited prematurely on port ${PORT}"
             return 1
         fi
-        if port_ready; then
-            log_msg "started and listening on 127.0.0.1:${PORT} (pid ${new_pid})"
+        if health_ready && check_process "${new_pid}"; then
+            log_msg "started and healthy on 127.0.0.1:${PORT} (pid ${new_pid})"
             return 0
         fi
-        sleep 1
+        sleep 0.5
         i=$((i + 1))
     done
 
     # 超时未就绪：清理残留进程并返回失败
-    log_msg "ERROR: port ${PORT} not ready after 15s (pid ${new_pid}), cleaning up"
+    log_msg "ERROR: health check on port ${PORT} not ready after 15s (pid ${new_pid}), cleaning up"
     if check_process "${new_pid}"; then
         kill -TERM "${new_pid}" 2>/dev/null || true
         sleep 1
@@ -147,7 +171,7 @@ start_process() {
         fi
     fi
     rm -f "${PID_FILE}"
-    write_temp_log "服务启动超时（端口 ${PORT} 未在 15 秒内就绪），请检查端口占用或日志：${LOG_FILE}"
+    write_temp_log "服务启动超时（端口 ${PORT} 健康检查未在 15 秒内通过），请检查端口占用或日志：${LOG_FILE}"
     return 1
 }
 

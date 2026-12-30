@@ -917,7 +917,7 @@ class QrLoginManager:
             "ok": True,
             "sid": sid,
             "channel": ch,
-            "qr_image_url": f"/api/login/qr/image?sid={urllib.parse.quote(sid)}",
+            "qr_image_url": f"api/login/qr/image?sid={urllib.parse.quote(sid)}",
             "expires_in": self.ttl,
         }
 

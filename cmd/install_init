@@ -1,3 +1,3 @@
 #!/bin/bash
-echo "WPS 每日签到 安装初始化"
+echo "WPS 签到助手（第三方） 安装初始化"
 exit 0
