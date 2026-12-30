@@ -712,6 +712,15 @@ def normalize_and_extract_cookie(
             for k, v in info["set_cookies"].items():
                 if k and v:
                     ck[k] = v
+    elif auto_enrich and not nickname:
+        # Cookie 已自带 uid 时，尽力通过官方账号接口补齐昵称（超时或失败不阻断导入）
+        ok_info, info, _ = fetch_account_info(format_cookie_dict(ck), timeout=6.0)
+        if ok_info and (not info.get("uid") or str(info["uid"]).strip() == uid):
+            nickname = str(info.get("nickname") or "").strip()
+            if info.get("set_cookies"):
+                for k, v in info["set_cookies"].items():
+                    if k and v:
+                        ck[k] = v
 
     if not uid.isdigit():
         return False, "解析到的 uid 格式无效，应为纯数字"

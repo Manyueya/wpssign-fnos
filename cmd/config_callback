@@ -1,6 +1,26 @@
 #!/bin/bash
+umask 077
 
-### 配置变更回调：如服务正在运行则平滑重启以加载新配置
+### 配置变更回调：持久化新端口并平滑重启服务以切换到新端口
+
+write_temp_log() {
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" > "${TRIM_TEMP_LOGFILE}"
+    fi
+}
+
+if [ -n "${wizard_port:-}" ]; then
+    if ! [[ "${wizard_port}" =~ ^[0-9]+$ ]] || [ "${wizard_port}" -lt 1024 ] || [ "${wizard_port}" -gt 65535 ]; then
+        write_temp_log "无效的服务端口号：${wizard_port}（须为 1024–65535 之间的数字）。"
+        exit 1
+    fi
+    if [ -n "${TRIM_PKGVAR:-}" ]; then
+        mkdir -p "${TRIM_PKGVAR}"
+        chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+        printf "%s\n" "${wizard_port}" > "${TRIM_PKGVAR}/port.conf"
+        chmod 600 "${TRIM_PKGVAR}/port.conf" 2>/dev/null || true
+    fi
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAIN_SCRIPT="${SCRIPT_DIR}/main"
@@ -12,9 +32,7 @@ if [ -x "${MAIN_SCRIPT}" ]; then
     if "${MAIN_SCRIPT}" status >/dev/null 2>&1; then
         "${MAIN_SCRIPT}" stop >/dev/null 2>&1 || true
         if ! "${MAIN_SCRIPT}" start >/dev/null 2>&1; then
-            if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
-                echo "配置更新后重启服务失败，请查看应用运行日志。" > "${TRIM_TEMP_LOGFILE}"
-            fi
+            write_temp_log "配置更新后重启服务失败（请检查新端口 ${wizard_port:-} 是否已被占用）。"
             exit 1
         fi
     fi

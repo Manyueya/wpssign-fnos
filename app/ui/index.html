@@ -766,7 +766,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   <footer class="foot">
     <span>本地加密直连官方 · 凭据仅存本机(0600)</span>
     <span>·</span>
-    <span id="footVer">v1.2.0</span>
+    <span id="footVer">v1.2.1</span>
     <span>·</span>
     <button class="foot-link" id="btnFootFeedback" type="button" title="点击复制反馈邮箱">问题反馈：<span id="footEmail">1182248344@qq.com</span></button>
     <span id="footRepoSep" hidden>·</span>
@@ -906,7 +906,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <div class="row-between" style="padding:8px 2px 0">
           <div style="font-size:12.5px;color:var(--muted)">
             <b style="color:var(--txt)" id="aboutAppName">WPS 签到助手（第三方）</b>
-            <span id="aboutVer" style="margin-left:6px">v1.2.0</span>
+            <span id="aboutVer" style="margin-left:6px">v1.2.1</span>
           </div>
           <div class="row-gap">
             <a class="btn xs ghost" id="btnAboutRepo" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none" hidden>GitHub</a>
@@ -1124,7 +1124,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   };
 
   var STATE = {
-    version: "1.2.0",
+    version: "1.2.1",
     app_name: "WPS 签到助手（第三方）",
     feedback_email: "1182248344@qq.com",
     repo_url: "",
@@ -1354,7 +1354,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   /* ==================== 主界面渲染 ==================== */
   function renderTopbar(){
     var appName = STATE.app_name || "WPS 签到助手（第三方）";
-    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.0";
+    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.1";
     $("appTitle").textContent = appName;
     $("aboutAppName").textContent = appName;
     $("aboutVer").textContent = ver;

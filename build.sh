@@ -52,7 +52,9 @@ def check_png(rel, expected_size):
     return data
 
 # 1. JSON 文件校验
-wiz = check_json("wizard/install")
+wiz_install = check_json("wizard/install")
+wiz_config = check_json("wizard/config")
+wiz_upgrade = check_json("wizard/upgrade")
 priv_out = check_json("config/privilege")
 res_out = check_json("config/resource")
 priv_in = check_json("app/config/privilege")
@@ -67,8 +69,9 @@ if (priv_out or {}).get("defaults", {}).get("run-as") != "package":
     errors.append("外层 config/privilege 未声明 run-as: package")
 if (priv_in or {}).get("defaults", {}).get("run-as") != "package":
     errors.append("内层 app/config/privilege 未声明 run-as: package")
-if not isinstance(wiz, list) or not wiz:
-    errors.append("wizard/install 必须为非空 JSON 数组")
+for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_config), ("wizard/upgrade", wiz_upgrade)):
+    if not isinstance(wobj, list) or not wobj:
+        errors.append(f"{wname} 必须为非空 JSON 数组")
 
 # 2. manifest 与 server.py 版本一致性校验
 manifest_path = os.path.join(app_dir, "manifest")
@@ -94,7 +97,7 @@ if not m_ver:
 elif m_ver.group(1) != kv.get("version"):
     errors.append(f"版本号不一致: manifest={kv.get('version')} vs server.py={m_ver.group(1)}")
 
-# 3. app/ui/config 与 manifest 对齐校验
+# 3. app/ui/config、wizard_port 与 manifest 对齐校验
 entry = ((ui_cfg or {}).get(".url") or {}).get(kv.get("desktop_applaunchname", ""))
 if not isinstance(entry, dict):
     errors.append("app/ui/config 缺少与 desktop_applaunchname 匹配的入口声明")
@@ -102,10 +105,24 @@ else:
     title = str(entry.get("title") or "")
     if not title or "{" in title:
         errors.append(f"app/ui/config title 必须为字面量: {title!r}")
-    if str(entry.get("port") or "") != str(kv.get("service_port") or ""):
-        errors.append(f"端口不一致: ui/config={entry.get('port')} vs manifest={kv.get('service_port')}")
+    ui_port = str(entry.get("port") or "")
+    svc_port = str(kv.get("service_port") or "")
+    if ui_port not in (svc_port, "${wizard_port}"):
+        errors.append(f"端口配置不合法: ui/config={ui_port!r}（期望 '{svc_port}' 或 '${{wizard_port}}'）")
     if entry.get("allUsers") is not False:
         errors.append("app/ui/config 的 allUsers 应设为 false（仅管理员可见）")
+
+for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_config), ("wizard/upgrade", wiz_upgrade)):
+    if isinstance(wobj, list):
+        port_items = [
+            it for step in wobj if isinstance(step, dict)
+            for it in (step.get("items") or [])
+            if isinstance(it, dict) and it.get("field") == "wizard_port"
+        ]
+        if not port_items:
+            errors.append(f"{wname} 缺少 wizard_port 自定义端口字段")
+        elif str(port_items[0].get("initValue") or "") != str(kv.get("service_port") or ""):
+            errors.append(f"{wname} wizard_port initValue 与 manifest.service_port 不一致")
 
 # 4. 图标尺寸与一致性校验
 ic64_out = check_png("ICON.PNG", (64, 64))
@@ -145,7 +162,7 @@ cp "${APP_DIR}/ICON.PNG"      "${STAGE}/ICON.PNG"
 cp "${APP_DIR}/ICON_256.PNG"  "${STAGE}/ICON_256.PNG"
 
 chmod 755 "${STAGE}"/cmd/*
-chmod 644 "${STAGE}"/wizard/install
+chmod 644 "${STAGE}"/wizard/*
 chmod 644 "${STAGE}"/config/privilege "${STAGE}"/config/resource
 chmod 644 "${STAGE}"/ICON.PNG "${STAGE}"/ICON_256.PNG
 
@@ -254,8 +271,8 @@ with tarfile.open(fpk, "r:gz") as tf:
             errors.append(f"外层属主未归零: {m.name} ({m.uid}:{m.gid} {m.uname}:{m.gname})")
         if "._" in m.name or ".DS_Store" in m.name or "__pycache__" in m.name:
             errors.append(f"外层含垃圾文件: {m.name}")
-        if m.name == "wizard/install" and (m.mode & 0o777) != 0o644:
-            errors.append(f"wizard/install 权限应为 0644，实际 {oct(m.mode & 0o777)}")
+        if m.name.startswith("wizard/") and m.isfile() and (m.mode & 0o777) != 0o644:
+            errors.append(f"{m.name} 权限应为 0644，实际 {oct(m.mode & 0o777)}")
         if m.name == "config/resource" and (m.mode & 0o777) != 0o644:
             errors.append(f"外层 config/resource 权限应为 0644，实际 {oct(m.mode & 0o777)}")
         if m.name.startswith("cmd/") and m.isfile() and (m.mode & 0o777) != 0o755:

@@ -3,9 +3,40 @@ umask 077
 
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
+PORT_FILE="${TRIM_PKGVAR}/port.conf"
 APP_DIR="${TRIM_APPDEST}"
-PORT="${TRIM_SERVICE_PORT:-8393}"
 CONFIG_FILE="${TRIM_PKGVAR}/wps-config.json"
+DEFAULT_PORT="8393"
+
+is_valid_port() {
+    local p="${1:-}"
+    if [[ "${p}" =~ ^[0-9]+$ ]] && [ "${p}" -ge 1024 ] && [ "${p}" -le 65535 ]; then
+        return 0
+    fi
+    return 1
+}
+
+resolve_port() {
+    if is_valid_port "${wizard_port:-}"; then
+        echo "${wizard_port}"
+        return
+    fi
+    if [ -r "${PORT_FILE}" ]; then
+        local saved
+        saved="$(head -n 1 "${PORT_FILE}" 2>/dev/null | tr -d '[:space:]')"
+        if is_valid_port "${saved}"; then
+            echo "${saved}"
+            return
+        fi
+    fi
+    if is_valid_port "${TRIM_SERVICE_PORT:-}"; then
+        echo "${TRIM_SERVICE_PORT}"
+        return
+    fi
+    echo "${DEFAULT_PORT}"
+}
+
+PORT="$(resolve_port)"
 
 PYTHON_BIN="$(command -v python3 || true)"
 if [ -z "${PYTHON_BIN}" ] && [ -x "/usr/bin/python3" ]; then
@@ -80,6 +111,8 @@ start_process() {
 
     mkdir -p "${TRIM_PKGVAR}"
     chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+    printf "%s\n" "${PORT}" > "${PORT_FILE}"
+    chmod 600 "${PORT_FILE}" 2>/dev/null || true
     rotate_log_if_needed
 
     log_msg "starting wpssign server on port ${PORT} ..."
@@ -92,8 +125,8 @@ start_process() {
     while [ ${i} -lt 15 ]; do
         if ! check_process "${new_pid}"; then
             rm -f "${PID_FILE}"
-            write_temp_log "服务进程启动后提前退出，请查看日志：${LOG_FILE}"
-            log_msg "ERROR: process ${new_pid} exited prematurely"
+            write_temp_log "服务进程启动后提前退出（可能是端口 ${PORT} 已被其他服务占用），请在应用配置中更换端口或查看日志：${LOG_FILE}"
+            log_msg "ERROR: process ${new_pid} exited prematurely on port ${PORT}"
             return 1
         fi
         if port_ready; then

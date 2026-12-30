@@ -33,7 +33,7 @@ import notifier
 import wps_api
 import wps_auth
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 APP_NAME = "WPS 签到助手（第三方）"
 FEEDBACK_EMAIL = "1182248344@qq.com"
 REPO_URL = "https://github.com/Manyueya/wpssign-fnos"
@@ -231,7 +231,7 @@ def _normalize_account(acc: dict) -> dict:
         "days": int(a.get("days") or 0),
         "lingxi_credits": a.get("lingxi_credits"),
         "last_rewards": last_rewards,
-        "last_summary": str(a.get("last_summary") or "").strip(),
+        "last_summary": str(a.get("last_summary") or "").strip().replace("打卡打卡", "打卡"),
         "last_logs": last_logs,
         "last_auto_date": last_auto_date,
         "last_expire_notify_date": str(a.get("last_expire_notify_date") or "").strip(),
@@ -530,24 +530,41 @@ def _update_job(job_id: str, **updates) -> None:
 
 # ----------------------------------------------------------------- 业务服务层
 
+def _best_effort_fetch_nickname(cookie: str, expected_uid: str) -> str:
+    """尽力通过官方 /p/auth/check 补齐账号昵称（仅在 UID 一致时返回，异常静默忽略）。"""
+    if not cookie or not expected_uid:
+        return ""
+    try:
+        ok_info, info, _ = wps_auth.fetch_account_info(cookie, timeout=6.0)
+        if ok_info and str(info.get("uid") or "").strip() == str(expected_uid).strip():
+            return str(info.get("nickname") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _profile_refresh_async(acc_id: str) -> None:
-    """扫码入库后轻量异步补齐积分/连续天数/昵称（失败静默）。"""
+    """后台轻量异步补齐积分/连续天数/昵称（失败静默）。"""
     def _worker():
         try:
             cfg = load_cfg()
             acc = _find_account(cfg, acc_id)
             if not acc or not acc.get("cookie") or not acc.get("uid"):
                 return
-            client = wps_api.WpsClient(acc["cookie"], user_id=int(acc["uid"]), timeout=10, max_retries=0)
+            uid_str = str(acc["uid"]).strip()
+            client = wps_api.WpsClient(acc["cookie"], user_id=int(uid_str), timeout=10, max_retries=0)
             info = client.get_profile()
+            fetched_nick = str(info.get("nickname") or "").strip()
+            if not fetched_nick and not acc.get("nickname") and info.get("valid") is not False:
+                fetched_nick = _best_effort_fetch_nickname(acc["cookie"], uid_str)
             now_hm = datetime.now().strftime("%Y-%m-%d %H:%M")
 
             def _apply(c):
                 a = _find_account(c, acc_id)
                 if not a:
                     return
-                if info.get("nickname") and not a.get("nickname"):
-                    a["nickname"] = str(info["nickname"]).strip()
+                if fetched_nick and not a.get("nickname"):
+                    a["nickname"] = fetched_nick
                 if info.get("integral") is not None:
                     a["last_integral"] = info["integral"]
                 if info.get("days"):
@@ -559,7 +576,7 @@ def _profile_refresh_async(acc_id: str) -> None:
 
             update_cfg(_apply)
         except Exception as e:
-            logger.info("扫码后异步补齐资料跳过 acc=%s: %s", acc_id, e)
+            logger.info("后台异步补齐资料跳过 acc=%s: %s", acc_id, e)
 
     threading.Thread(target=_worker, daemon=True).start()
 
@@ -687,6 +704,8 @@ def _check_single_account_readonly(acc: dict) -> dict:
         out["days"] = int(info.get("days") or 0)
         if info.get("nickname"):
             out["nickname"] = str(info["nickname"]).strip()
+        elif out["valid"] and not out["nickname"]:
+            out["nickname"] = _best_effort_fetch_nickname(cookie, uid)
         out["reason"] = str(info.get("reason") or "").strip()
     except Exception as e:
         out["reason"] = "检测异常：%s" % e
@@ -796,6 +815,11 @@ def _execute_account_checkin(acc_id: str, tasks_config: dict) -> dict:
         status = str(res.get("status") or ("ok" if res.get("ok") else "transient_error"))
         if status not in ("ok", "auth_failed", "transient_error"):
             status = "ok" if res.get("ok") else "transient_error"
+
+        if status == "ok" and not res.get("nickname") and not acc.get("nickname") and cookie and uid.isdigit():
+            fetched_nick = _best_effort_fetch_nickname(cookie, uid)
+            if fetched_nick:
+                res["nickname"] = fetched_nick
 
         now_dt = datetime.now()
         today = now_dt.strftime("%Y-%m-%d")
@@ -1915,6 +1939,12 @@ def main() -> int:
 
     auto_thread = threading.Thread(target=auto_loop, daemon=True)
     auto_thread.start()
+
+    # 启动后对缺少昵称或连续天数的存量有效账号做一次静默资料补齐
+    for acc_item in (load_cfg().get("accounts") or []):
+        if acc_item.get("valid") is not False and acc_item.get("id"):
+            if not acc_item.get("nickname") or (acc_item.get("last_sign_status") == "ok" and not acc_item.get("days")):
+                _profile_refresh_async(acc_item["id"])
 
     logger.info("%s v%s 已启动：http://%s:%d", APP_NAME, APP_VERSION, args.bind, args.port)
     print("%s v%s 已启动: http://%s:%d" % (APP_NAME, APP_VERSION, args.bind, args.port), flush=True)

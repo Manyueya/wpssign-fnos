@@ -1,3 +1,29 @@
 #!/bin/bash
-echo "WPS 每日签到 升级完成回调"
+umask 077
+
+### 升级回调：保留用户账号数据，同步或初始化自定义端口配置
+
+write_temp_log() {
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" > "${TRIM_TEMP_LOGFILE}"
+    fi
+}
+
+if [ -n "${TRIM_PKGVAR:-}" ]; then
+    mkdir -p "${TRIM_PKGVAR}"
+    chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+    PORT_FILE="${TRIM_PKGVAR}/port.conf"
+    if [ -n "${wizard_port:-}" ]; then
+        if ! [[ "${wizard_port}" =~ ^[0-9]+$ ]] || [ "${wizard_port}" -lt 1024 ] || [ "${wizard_port}" -gt 65535 ]; then
+            write_temp_log "无效的服务端口号：${wizard_port}（须为 1024–65535 之间的数字）。"
+            exit 1
+        fi
+        printf "%s\n" "${wizard_port}" > "${PORT_FILE}"
+        chmod 600 "${PORT_FILE}" 2>/dev/null || true
+    elif [ ! -f "${PORT_FILE}" ]; then
+        printf "%s\n" "${TRIM_SERVICE_PORT:-8393}" > "${PORT_FILE}"
+        chmod 600 "${PORT_FILE}" 2>/dev/null || true
+    fi
+fi
+
 exit 0

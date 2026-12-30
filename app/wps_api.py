@@ -503,10 +503,50 @@ class WpsClient:
                     out['lottery'] = _safe_int(chosen.get('times'), 0) or 0
         return out
 
+    @staticmethod
+    def _pick_active_cycle_days(cycles: Any) -> int:
+        """按官方 SignInPanel nt(cumulative_cycles) 语义选取当前周期的累计签到天数。"""
+        if isinstance(cycles, dict):
+            return _safe_int(cycles.get('current_days'), 0) or 0
+        if not isinstance(cycles, list) or not cycles:
+            return 0
+        valid_items = [c for c in cycles if isinstance(c, dict)]
+        if not valid_items:
+            return 0
+        now_ts = int(time.time())
+        chosen = None
+        for c in valid_items:
+            tr = c.get('time_range')
+            if isinstance(tr, list) and len(tr) >= 2:
+                st_ts = _safe_int(tr[0], 0) or 0
+                ed_ts = _safe_int(tr[1], 0) or 0
+                if st_ts <= now_ts <= ed_ts:
+                    chosen = c
+                    break
+        if chosen is None:
+            upcoming = []
+            for c in valid_items:
+                tr = c.get('time_range')
+                ed_ts = (_safe_int(tr[1], 0) or 0) if (isinstance(tr, list) and len(tr) >= 2) else 0
+                st_ts = (_safe_int(tr[0], 0) or 0) if (isinstance(tr, list) and len(tr) >= 1) else 0
+                if ed_ts >= now_ts:
+                    upcoming.append((st_ts, c))
+            if upcoming:
+                upcoming.sort(key=lambda x: x[0])
+                chosen = upcoming[0][1]
+            else:
+                chosen = valid_items[0]
+        return _safe_int(chosen.get('current_days'), 0) or 0
+
     def get_user_stat(self) -> Dict[str, Any]:
-        """只读查询 personal-bus.wps.cn/sign_in/v1/user_stat（容错不阻断主流程）。"""
+        """只读查询 personal-bus.wps.cn/sign_in/v1/user_stat（对齐官方 channel 参数与 cumulative_cycles 结构）。"""
         try:
-            st, d = self._json('GET', BASE_BUS + '/sign_in/v1/user_stat', origin=BASE_ACT)
+            st, d = self._json(
+                'GET',
+                BASE_BUS + '/sign_in/v1/user_stat',
+                params={'channel': ''},
+                origin=BASE_ACT,
+            )
         except WpsError as e:
             return {'ok': False, 'auth_failed': False, 'error': str(e), 'data': {}}
 
@@ -516,7 +556,8 @@ class WpsClient:
         if d.get('result') == 'ok' or d.get('code') == 1000000:
             payload = d.get('data') if isinstance(d.get('data'), dict) else {}
             signed = bool(
-                payload.get('has_sign')
+                payload.get('has_signed')
+                or payload.get('has_sign')
                 or payload.get('is_sign')
                 or payload.get('signed')
                 or payload.get('today_signed')
@@ -526,6 +567,8 @@ class WpsClient:
                 or _safe_int(payload.get('continue_days'), 0)
                 or _safe_int(payload.get('total_days'), 0)
                 or _safe_int(payload.get('sign_days'), 0)
+                or self._pick_active_cycle_days(payload.get('cumulative_cycles'))
+                or self._pick_active_cycle_days(payload.get('cumulative_progress'))
                 or 0
             )
             return {
@@ -538,41 +581,90 @@ class WpsClient:
         return {'ok': False, 'auth_failed': False, 'error': msg or '查询失败', 'data': {}}
 
     def get_month_info(self, month: Optional[str] = None) -> Dict[str, Any]:
-        """只读查询 personal-bus.wps.cn/sign_in/v1/month_info（容错不阻断主流程）。"""
-        ym = month or datetime.datetime.now().strftime('%Y%m')
+        """只读查询 personal-bus.wps.cn/sign_in/v1/month_info（官方参数 year_month=YYYYMM&channel=），提取连续签到天数。"""
+        now_dt = datetime.datetime.now()
+        ym = (month or now_dt.strftime('%Y%m')).replace('-', '')
         try:
             st, d = self._json(
                 'GET',
                 BASE_BUS + '/sign_in/v1/month_info',
-                params={'month': ym},
+                params={'year_month': ym, 'channel': ''},
                 origin=BASE_ACT,
             )
         except WpsError as e:
-            return {'ok': False, 'auth_failed': False, 'month': ym, 'error': str(e), 'data': {}}
+            return {'ok': False, 'auth_failed': False, 'month': ym, 'signed': False, 'days': 0, 'error': str(e), 'data': {}}
 
         msg = _extract_error_msg(d, '')
         if st in (401, 403) or _is_auth_error_text(msg):
-            return {'ok': False, 'auth_failed': True, 'month': ym, 'error': msg or ('HTTP %d' % st), 'data': {}}
+            return {'ok': False, 'auth_failed': True, 'month': ym, 'signed': False, 'days': 0, 'error': msg or ('HTTP %d' % st), 'data': {}}
         if d.get('result') == 'ok' or d.get('code') == 1000000:
             payload = d.get('data') if isinstance(d.get('data'), dict) else {}
-            return {'ok': True, 'auth_failed': False, 'month': ym, 'data': payload}
-        return {'ok': False, 'auth_failed': False, 'month': ym, 'error': msg or '查询失败', 'data': {}}
+            info_list = payload.get('info') if isinstance(payload.get('info'), list) else []
+            by_date: Dict[int, Dict[str, Any]] = {}
+            for item in info_list:
+                if not isinstance(item, dict):
+                    continue
+                dt_num = _safe_int(str(item.get('date') or '').replace('-', ''), 0) or 0
+                if dt_num >= 19700101:
+                    by_date[dt_num] = item
+
+            today_num = int(now_dt.strftime('%Y%m%d'))
+            yest_num = int((now_dt - datetime.timedelta(days=1)).strftime('%Y%m%d'))
+            today_rec = by_date.get(today_num) or {}
+            yest_rec = by_date.get(yest_num) or {}
+            signed_today = bool(today_rec.get('has_sign') or today_rec.get('has_signed'))
+
+            def _streak_ending_at(anchor_dt: datetime.datetime, anchor_rec: Dict[str, Any]) -> int:
+                c_val = _safe_int(anchor_rec.get('continuous'), 0) or 0
+                if c_val > 0:
+                    return c_val
+                cnt = 0
+                cur = anchor_dt
+                for _ in range(45):
+                    rec = by_date.get(int(cur.strftime('%Y%m%d')))
+                    if rec and (rec.get('has_sign') or rec.get('has_signed')):
+                        cnt += 1
+                        cur -= datetime.timedelta(days=1)
+                    else:
+                        break
+                return max(1, cnt)
+
+            streak_days = 0
+            if signed_today:
+                streak_days = _streak_ending_at(now_dt, today_rec)
+            elif yest_rec and (yest_rec.get('has_sign') or yest_rec.get('has_signed')):
+                streak_days = _streak_ending_at(now_dt - datetime.timedelta(days=1), yest_rec)
+
+            return {
+                'ok': True,
+                'auth_failed': False,
+                'month': ym,
+                'signed': signed_today,
+                'days': streak_days,
+                'data': payload,
+            }
+        return {'ok': False, 'auth_failed': False, 'month': ym, 'signed': False, 'days': 0, 'error': msg or '查询失败', 'data': {}}
 
     def get_profile(self) -> Dict[str, Any]:
         """只读检测账号登录态，不会签到、不会产生任何写操作。
 
-        联合使用 page_info 与 user_stat 只读接口：
+        联合使用 page_info、user_stat 与 month_info 只读接口：
           - 修复 badge 字典非空（如 {"total": 0}）误判为有效的问题；
-          - 若 user_stat 明确返回未登录则强制判定为失效。
+          - 若 user_stat 明确返回未登录则强制判定为失效；
+          - 优先采用 month_info 中的真实连续签到天数（回退 page_info / user_stat）。
         """
         page = self.page_info()
         stat = self.get_user_stat()
+        month = self.get_month_info() if not stat.get('auth_failed') else {'ok': False}
 
         integral = page.get('integral')
         badge_count = page.get('badge_count') or 0
-        days = page.get('days') or 0
-        if not days and stat.get('ok') and stat.get('days'):
-            days = stat['days']
+        days = (
+            (month.get('days') if month.get('ok') else 0)
+            or page.get('days')
+            or (stat.get('days') if stat.get('ok') else 0)
+            or 0
+        )
         server_time = page.get('server_time') or 0
         sub_ts = page.get('sub_ts') or 0
 
@@ -586,6 +678,13 @@ class WpsClient:
             valid = ts_ok or data_ok or stat_ok
             reason = '' if valid else '登录态已失效：接口返回游客数据，请重新扫码或更新 Cookie'
 
+        signed_today: Optional[bool] = None
+        if stat.get('ok') or month.get('ok'):
+            signed_today = bool(
+                (stat.get('signed') if stat.get('ok') else False)
+                or (month.get('signed') if month.get('ok') else False)
+            )
+
         return {
             'uid': self.user_id,
             'integral': integral,
@@ -595,7 +694,7 @@ class WpsClient:
             'tasks': len(page.get('tasks') or []),
             'lottery': page.get('lottery') or 0,
             'server_time': server_time,
-            'signed_today': bool(stat.get('signed')) if stat.get('ok') else None,
+            'signed_today': signed_today,
             'valid': valid,
             'reason': reason,
             'sign_msg': '',
@@ -1506,7 +1605,9 @@ class WpsClient:
         summary['rewards'] = _merge_rewards(summary['rewards'])
         parts = []
         if (summary.get('fragment') or {}).get('found'):
-            parts.append('打卡%s' % (summary['fragment'].get('msg') or ''))
+            frag_msg = str(summary['fragment'].get('msg') or '').strip()
+            if frag_msg:
+                parts.append(frag_msg if ('打卡' in frag_msg) else ('打卡：%s' % frag_msg))
         if (summary.get('divide_prize') or {}).get('joined'):
             parts.append('试用报名%d项' % summary['divide_prize']['joined'])
         if (summary.get('lottery') or {}).get('draws'):
@@ -1896,7 +1997,7 @@ class WpsClient:
         else:
             module_results['lingxi_checkin'] = {'enabled': cfg['lingxi_checkin'], 'skipped': True}
 
-        # 6. 最终资产回读（仅在未认证失效且开启了任务中心模块时）
+        # 6. 最终资产与连续签到天数回读（仅在未认证失效且开启了任务中心模块时）
         if need_task_center and not auth_failed and page is not None:
             try:
                 final = self.page_info()
@@ -1909,6 +2010,13 @@ class WpsClient:
                 self._log('最终积分：%s' % after_integral)
             except WpsError:
                 pass
+            m_info = self.get_month_info()
+            if m_info.get('ok') and m_info.get('days'):
+                days = m_info['days']
+            elif not days:
+                st_info = self.get_user_stat()
+                if st_info.get('ok') and st_info.get('days'):
+                    days = st_info['days']
 
         # 7. 汇总三态、增量与人话摘要
         merged_rewards = _merge_rewards(all_rewards)
