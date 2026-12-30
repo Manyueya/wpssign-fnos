@@ -1,7 +1,7 @@
 #!/bin/bash
 umask 077
 
-### 配置变更回调：预检新端口占用、持久化新端口并平滑重启（失败自动回滚旧端口）
+### 配置变更回调：预检新端口占用、持久化新端口、可选重置访问口令并平滑重启（失败自动回滚旧端口）
 
 write_temp_log() {
     if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
@@ -17,6 +17,11 @@ port_in_use() {
     fi
     return 1
 }
+
+PYTHON_BIN="$(command -v python3 || true)"
+if [ -z "${PYTHON_BIN}" ] && [ -x "/usr/bin/python3" ]; then
+    PYTHON_BIN="/usr/bin/python3"
+fi
 
 PORT_FILE=""
 OLD_PORT=""
@@ -41,6 +46,20 @@ if [ -n "${wizard_port:-}" ]; then
     fi
 fi
 
+RESET_PW=0
+if [ -n "${wizard_password:-}" ]; then
+    PW_LEN="${#wizard_password}"
+    if [ "${PW_LEN}" -lt 6 ] || [ "${PW_LEN}" -gt 128 ]; then
+        write_temp_log "新 Web 访问口令长度须在 6 至 128 个字符之间。"
+        exit 1
+    fi
+    if [ -z "${PYTHON_BIN}" ]; then
+        write_temp_log "未找到 python3 运行环境，无法更新访问口令。"
+        exit 1
+    fi
+    RESET_PW=1
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAIN_SCRIPT="${SCRIPT_DIR}/main"
 if [ ! -x "${MAIN_SCRIPT}" ] && [ -n "${TRIM_APPDEST:-}" ]; then
@@ -59,8 +78,66 @@ if [ -n "${NEW_PORT}" ] && [ -n "${TRIM_PKGVAR:-}" ]; then
     chmod 600 "${PORT_FILE}" 2>/dev/null || true
 fi
 
+# 若请求重置访问口令，先停止运行中的服务再原子写入新口令哈希（避免进程内存缓存覆写并清空旧会话）
 if [ "${WAS_RUNNING}" -eq 1 ] && [ -x "${MAIN_SCRIPT}" ]; then
     "${MAIN_SCRIPT}" stop >/dev/null 2>&1 || true
+fi
+
+if [ "${RESET_PW}" -eq 1 ] && [ -n "${TRIM_PKGVAR:-}" ]; then
+    mkdir -p "${TRIM_PKGVAR}"
+    chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+    if ! WPSSIGN_INIT_PW="${wizard_password}" WPSSIGN_CFG_PATH="${TRIM_PKGVAR}/wps-config.json" "${PYTHON_BIN}" - <<'PY'
+import hashlib, json, os, secrets
+
+pw = os.environ.get("WPSSIGN_INIT_PW", "")
+cfg_path = os.environ.get("WPSSIGN_CFG_PATH", "")
+if not (6 <= len(pw) <= 128) or not cfg_path:
+    raise SystemExit(1)
+
+data = {}
+if os.path.exists(cfg_path):
+    try:
+        with open(cfg_path, encoding="utf-8") as f:
+            loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+    except Exception:
+        data = {}
+
+salt = secrets.token_hex(16)
+dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), bytes.fromhex(salt), 200000).hex()
+data["auth"] = {
+    "enabled": True,
+    "password_hash": dk,
+    "password_salt": salt,
+}
+
+tmp = f"{cfg_path}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, cfg_path)
+    os.chmod(cfg_path, 0o600)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+    then
+        if [ "${WAS_RUNNING}" -eq 1 ] && [ -x "${MAIN_SCRIPT}" ]; then
+            "${MAIN_SCRIPT}" start >/dev/null 2>&1 || true
+        fi
+        write_temp_log "重置 Web 访问口令失败，请检查应用数据目录权限。"
+        exit 1
+    fi
+fi
+
+if [ "${WAS_RUNNING}" -eq 1 ] && [ -x "${MAIN_SCRIPT}" ]; then
     if ! "${MAIN_SCRIPT}" start >/dev/null 2>&1; then
         # 启动新端口失败时回滚旧端口并尝试恢复原服务
         if [ -n "${OLD_PORT}" ] && [ -n "${PORT_FILE}" ]; then

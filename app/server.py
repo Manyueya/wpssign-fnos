@@ -36,7 +36,7 @@ import notifier
 import wps_api
 import wps_auth
 
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.2.4"
 APP_NAME = "WPS 签到助手（第三方）"
 FEEDBACK_EMAIL = "1182248344@qq.com"
 REPO_URL = "https://github.com/Manyueya/wpssign-fnos"
@@ -503,9 +503,18 @@ def _hash_password(password: str, salt_hex: str = None) -> tuple:
     return dk.hex(), salt
 
 
+def _is_auth_initialized(cfg: dict) -> bool:
+    auth_cfg = (cfg or {}).get("auth") or {}
+    return bool(
+        auth_cfg.get("enabled")
+        and str(auth_cfg.get("password_hash") or "").strip()
+        and str(auth_cfg.get("password_salt") or "").strip()
+    )
+
+
 def _verify_password(password: str, auth_cfg: dict) -> bool:
     if not isinstance(auth_cfg, dict) or not auth_cfg.get("enabled"):
-        return True
+        return False
     salt = str(auth_cfg.get("password_salt") or "").strip()
     expected = str(auth_cfg.get("password_hash") or "").strip()
     if not salt or not expected:
@@ -1621,9 +1630,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _is_authenticated(self, cfg: dict = None) -> bool:
         c = cfg if cfg is not None else load_cfg()
-        auth_cfg = c.get("auth") or {}
-        if not auth_cfg.get("enabled"):
-            return True
+        if not _is_auth_initialized(c):
+            return False
         token = _extract_session_token(self.headers)
         return _validate_web_session(token)
 
@@ -1631,11 +1639,13 @@ class Handler(BaseHTTPRequestHandler):
         cfg = load_cfg()
         if self._is_authenticated(cfg):
             return True
+        setup_required = not _is_auth_initialized(cfg)
         self.close_connection = True
         self._json({
             "ok": False,
             "auth_required": True,
-            "msg": "已开启访问口令保护，请先输入口令登录",
+            "setup_required": setup_required,
+            "msg": "首次使用请先设置 Web 访问口令" if setup_required else "请先输入访问口令登录",
         }, 401)
         return False
 
@@ -1743,13 +1753,14 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
-        # 免鉴权认证状态查询（供前端决定渲染锁屏页还是主界面）
+        # 免鉴权认证状态查询（供前端决定渲染首次设口令页、锁屏登录页还是主界面；不含任何业务数据）
         if path == "/api/auth/status":
             cfg = load_cfg()
-            auth_enabled = bool((cfg.get("auth") or {}).get("enabled"))
+            initialized = _is_auth_initialized(cfg)
             self._json({
                 "ok": True,
-                "auth_enabled": auth_enabled,
+                "auth_enabled": True,
+                "setup_required": not initialized,
                 "authenticated": self._is_authenticated(cfg),
                 "app_name": APP_NAME,
                 "version": APP_VERSION,
@@ -1780,7 +1791,7 @@ class Handler(BaseHTTPRequestHandler):
                 "app_name": APP_NAME,
                 "feedback_email": FEEDBACK_EMAIL,
                 "repo_url": REPO_URL,
-                "auth_enabled": bool((cfg.get("auth") or {}).get("enabled")),
+                "auth_enabled": True,
                 "today": today,
                 "auto_sign": bool(cfg.get("auto_sign")),
                 "auto_time": cfg.get("auto_time") or "07:30",
@@ -1837,8 +1848,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
 
-        # 未登录拦截：除登录/登出外，其余写接口需先通过可选口令鉴权
-        if path not in ("/api/auth/login", "/api/auth/logout"):
+        # 未登录拦截：除首次初始化口令与登录/登出外，其余全部管理与业务写接口均强制鉴权
+        if path not in ("/api/auth/setup", "/api/auth/login", "/api/auth/logout"):
             if not self._require_auth():
                 return
 
@@ -1846,12 +1857,58 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return
 
-        # 0. 可选 Web 访问口令登录 / 登出 / 设置
+        # 0. Web 访问口令首次初始化 / 登录 / 登出 / 修改（默认强制开启，不可关闭）
+        if path == "/api/auth/setup":
+            if _is_auth_initialized(load_cfg()):
+                self._json({"ok": False, "msg": "访问口令已设置，请直接使用口令登录"}, 403)
+                return
+            new_pwd = str(body.get("new_password") or "")
+            if len(new_pwd) < 6 or len(new_pwd) > 128:
+                self._json({"ok": False, "msg": "访问口令长度需在 6 至 128 个字符之间"}, 400)
+                return
+            pw_hash, pw_salt = _hash_password(new_pwd)
+            holder = {"conflict": False}
+
+            def _init_auth(c):
+                if _is_auth_initialized(c):
+                    holder["conflict"] = True
+                    return
+                c["auth"] = {
+                    "enabled": True,
+                    "password_hash": pw_hash,
+                    "password_salt": pw_salt,
+                }
+
+            update_cfg(_init_auth)
+            if holder["conflict"]:
+                self._json({"ok": False, "msg": "访问口令已设置，请直接使用口令登录"}, 403)
+                return
+            tok = _create_web_session()
+            _clear_web_sessions(keep_token=tok)
+            cookie_hdr = _build_session_cookie_header(tok, self.headers)
+            logger.info("首次 Web 访问口令初始化成功")
+            self._json(
+                {
+                    "ok": True,
+                    "auth_enabled": True,
+                    "setup_required": False,
+                    "authenticated": True,
+                    "msg": "访问口令设置成功，已自动登录",
+                },
+                200,
+                extra_headers=[cookie_hdr],
+            )
+            return
+
         if path == "/api/auth/login":
             cfg = load_cfg()
             auth_cfg = cfg.get("auth") or {}
-            if not auth_cfg.get("enabled"):
-                self._json({"ok": True, "auth_enabled": False, "authenticated": True, "msg": "当前未开启访问口令"})
+            if not _is_auth_initialized(cfg):
+                self._json({
+                    "ok": False,
+                    "setup_required": True,
+                    "msg": "尚未设置访问口令，请先完成首次口令初始化",
+                }, 400)
                 return
             client_ip = self.client_address[0] if self.client_address else "unknown"
             if not _check_login_rate_limit(client_ip):
@@ -1871,7 +1928,7 @@ class Handler(BaseHTTPRequestHandler):
             cookie_hdr = _build_session_cookie_header(tok, self.headers)
             logger.info("Web 访问口令登录成功 ip=%s", client_ip)
             self._json(
-                {"ok": True, "auth_enabled": True, "authenticated": True, "msg": "验证通过"},
+                {"ok": True, "auth_enabled": True, "setup_required": False, "authenticated": True, "msg": "验证通过"},
                 200,
                 extra_headers=[cookie_hdr],
             )
@@ -1888,29 +1945,13 @@ class Handler(BaseHTTPRequestHandler):
             action = str(body.get("action") or "set").strip().lower()
             cfg = load_cfg()
             auth_cfg = cfg.get("auth") or {}
-            currently_enabled = bool(auth_cfg.get("enabled"))
             current_pwd = str(body.get("current_password") or "")
 
             if action == "disable":
-                if not currently_enabled:
-                    self._json({"ok": True, "auth_enabled": False, "msg": "访问口令当前未开启"})
-                    return
-                if not current_pwd or not _verify_password(current_pwd, auth_cfg):
-                    self._json({"ok": False, "msg": "当前口令不正确，无法关闭口令保护"}, 400)
-                    return
-
-                def _disable_auth(c):
-                    c["auth"] = {"enabled": False, "password_hash": "", "password_salt": ""}
-
-                update_cfg(_disable_auth)
-                _clear_web_sessions()
-                clear_hdr = _build_session_cookie_header("", self.headers, clear=True)
-                logger.info("Web 访问口令保护已关闭")
-                self._json(
-                    {"ok": True, "auth_enabled": False, "msg": "已关闭 Web 访问口令保护"},
-                    200,
-                    extra_headers=[clear_hdr],
-                )
+                self._json({
+                    "ok": False,
+                    "msg": "为保障账号与配置安全，Web 访问口令保护默认始终开启，不可关闭",
+                }, 400)
                 return
 
             if action == "set":
@@ -1918,33 +1959,36 @@ class Handler(BaseHTTPRequestHandler):
                 if len(new_pwd) < 6 or len(new_pwd) > 128:
                     self._json({"ok": False, "msg": "新口令长度需在 6 至 128 个字符之间"}, 400)
                     return
-                if currently_enabled:
-                    if not current_pwd or not _verify_password(current_pwd, auth_cfg):
-                        self._json({"ok": False, "msg": "当前口令不正确，无法修改"}, 400)
-                        return
+                if not current_pwd or not _verify_password(current_pwd, auth_cfg):
+                    self._json({"ok": False, "msg": "当前口令不正确，无法修改"}, 400)
+                    return
                 pw_hash, pw_salt = _hash_password(new_pwd)
 
-                def _enable_auth(c):
+                def _update_auth(c):
                     c["auth"] = {
                         "enabled": True,
                         "password_hash": pw_hash,
                         "password_salt": pw_salt,
                     }
 
-                update_cfg(_enable_auth)
+                update_cfg(_update_auth)
                 new_tok = _create_web_session()
                 _clear_web_sessions(keep_token=new_tok)
                 cookie_hdr = _build_session_cookie_header(new_tok, self.headers)
-                msg = "访问口令已修改（其他设备需重新登录）" if currently_enabled else "已开启 Web 访问口令保护"
-                logger.info("Web 访问口令已%s", "修改" if currently_enabled else "开启")
+                logger.info("Web 访问口令已修改")
                 self._json(
-                    {"ok": True, "auth_enabled": True, "authenticated": True, "msg": msg},
+                    {
+                        "ok": True,
+                        "auth_enabled": True,
+                        "authenticated": True,
+                        "msg": "访问口令已修改（其他设备需重新登录）",
+                    },
                     200,
                     extra_headers=[cookie_hdr],
                 )
                 return
 
-            self._json({"ok": False, "msg": "不支持的操作类型（仅支持 set / disable）"}, 400)
+            self._json({"ok": False, "msg": "不支持的操作类型（仅支持 set）"}, 400)
             return
 
         # 1. 手动导入 / 添加账号（支持 Copy as cURL 与仅 wps_sid 自动补全）

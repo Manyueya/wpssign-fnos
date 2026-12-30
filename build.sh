@@ -130,6 +130,15 @@ for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_confi
         elif str(port_items[0].get("initValue") or "") != str(kv.get("service_port") or ""):
             errors.append(f"{wname} wizard_port initValue 与 manifest.service_port 不一致")
 
+if isinstance(wiz_install, list):
+    pw_items = [
+        it for step in wiz_install if isinstance(step, dict)
+        for it in (step.get("items") or [])
+        if isinstance(it, dict) and it.get("field") == "wizard_password" and it.get("type") == "password"
+    ]
+    if not pw_items:
+        errors.append("wizard/install 缺少初始访问口令字段 wizard_password (type=password)")
+
 if isinstance(wiz_upgrade, list):
     upg_port_items = [
         it for step in wiz_upgrade if isinstance(step, dict)

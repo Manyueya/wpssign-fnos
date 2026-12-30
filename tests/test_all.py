@@ -269,6 +269,14 @@ class TestServerHTTPAndFeatures(unittest.TestCase):
             parsed = data.decode("utf-8", errors="replace")
         return resp.status, parsed, resp_headers, set_cookies
 
+    def _setup_and_login(self, password: str = "init-secret-123") -> dict:
+        st, d, _, sc = self._req("POST", "/api/auth/setup", body={"new_password": password})
+        if st == 403:
+            st, d, _, sc = self._req("POST", "/api/auth/login", body={"password": password})
+        self.assertEqual(st, 200, f"auth setup/login failed: {d}")
+        self.assertTrue(sc, "expected Set-Cookie header")
+        return {"Cookie": sc[0].split(";", 1)[0]}
+
     def test_health_and_csrf_and_content_type_guards(self):
         st, body, _, _ = self._req("GET", "/api/health")
         self.assertEqual(st, 200)
@@ -276,12 +284,14 @@ class TestServerHTTPAndFeatures(unittest.TestCase):
         self.assertEqual(body["app"], "wpssign")
         self.assertEqual(body["version"], server.APP_VERSION)
 
+        auth_hdr = self._setup_and_login()
+
         # 跨站 Origin 应被 403 拦截
         st_csrf, _, _, _ = self._req(
             "POST",
             "/api/settings",
             body={"auto_sign": False},
-            headers={"Origin": "https://evil.example.com"},
+            headers={**auth_hdr, "Origin": "https://evil.example.com"},
         )
         self.assertEqual(st_csrf, 403)
 
@@ -291,6 +301,7 @@ class TestServerHTTPAndFeatures(unittest.TestCase):
             "/api/settings",
             body={"auto_sign": False},
             headers={
+                **auth_hdr,
                 "X-Forwarded-Host": "nas.example.com:8443",
                 "Origin": "https://nas.example.com:8443",
             },
@@ -303,93 +314,111 @@ class TestServerHTTPAndFeatures(unittest.TestCase):
             "POST",
             "/api/settings",
             body="auto_sign=false",
-            headers={"Content-Type": "text/plain"},
+            headers={**auth_hdr, "Content-Type": "text/plain"},
         )
         self.assertEqual(st_415, 415)
 
-    def test_optional_web_password_full_lifecycle(self):
-        # 1. 默认未开启
+    def test_default_mandatory_auth_full_lifecycle(self):
+        # 1. 全新空配置默认强制需要初始化访问口令，任何业务/管理接口均不可免鉴权访问
         st, d, _, _ = self._req("GET", "/api/auth/status")
         self.assertEqual(st, 200)
-        self.assertFalse(d["auth_enabled"])
-        self.assertTrue(d["authenticated"])
+        self.assertTrue(d["auth_enabled"])
+        self.assertTrue(d["setup_required"])
+        self.assertFalse(d["authenticated"])
 
-        # 2. 口令太短拒绝
-        st_short, d_short, _, _ = self._req("POST", "/api/auth/password", body={"action": "set", "new_password": "123"})
-        self.assertEqual(st_short, 400)
-        self.assertFalse(d_short["ok"])
+        for m, p, payload in (
+            ("GET", "/api/state", None),
+            ("GET", "/api/changelog", None),
+            ("GET", "/api/version", None),
+            ("POST", "/api/settings", {"auto_sign": False}),
+            ("POST", "/api/accounts", {"cookie": "uid=1; wps_sid=x"}),
+            ("POST", "/api/checkin/all", {}),
+            ("POST", "/api/login/qr/start", {"channel": "wps_app"}),
+        ):
+            st_u, d_u, _, _ = self._req(m, p, body=payload)
+            self.assertEqual(st_u, 401, f"{m} {p} 未登录必须返回 401")
+            self.assertTrue(d_u.get("auth_required"))
+            self.assertTrue(d_u.get("setup_required"))
 
-        # 3. 开启口令保护并获得当前会话 Cookie
-        st_set, d_set, _, sc_list = self._req(
-            "POST", "/api/auth/password", body={"action": "set", "new_password": "my-secret-pass"}
-        )
-        self.assertEqual(st_set, 200)
-        self.assertTrue(d_set["auth_enabled"])
-        self.assertTrue(any("wpssign_session=" in s and "HttpOnly" in s for s in sc_list))
-        session_cookie = sc_list[0].split(";", 1)[0]
-
-        # 4. 无 Cookie 访问 /api/state 必须返回 401 auth_required，但 /api/health 仍 200
+        # /api/health 仍免鉴权放行且不暴露敏感数据
         st_h, d_h, _, _ = self._req("GET", "/api/health")
         self.assertEqual(st_h, 200)
         self.assertEqual(d_h["app"], "wpssign")
 
+        # 2. 口令太短拒绝初始化
+        st_short, d_short, _, _ = self._req("POST", "/api/auth/setup", body={"new_password": "123"})
+        self.assertEqual(st_short, 400)
+        self.assertFalse(d_short["ok"])
+
+        # 3. 首次初始化口令成功并签发 HttpOnly Cookie；重复调用 /api/auth/setup 必须返回 403
+        st_set, d_set, _, sc_list = self._req("POST", "/api/auth/setup", body={"new_password": "my-secret-pass"})
+        self.assertEqual(st_set, 200)
+        self.assertTrue(d_set["auth_enabled"])
+        self.assertFalse(d_set["setup_required"])
+        self.assertTrue(any("wpssign_session=" in s and "HttpOnly" in s for s in sc_list))
+        session_cookie = sc_list[0].split(";", 1)[0]
+
+        st_dup_setup, _, _, _ = self._req("POST", "/api/auth/setup", body={"new_password": "attacker-pass"})
+        self.assertEqual(st_dup_setup, 403)
+
+        # 4. 无 Cookie 访问业务接口依然 401，带 Cookie 访问 200
         st_unauth, d_unauth, _, _ = self._req("GET", "/api/state")
         self.assertEqual(st_unauth, 401)
         self.assertTrue(d_unauth.get("auth_required"))
+        self.assertFalse(d_unauth.get("setup_required"))
 
-        st_post_unauth, _, _, _ = self._req("POST", "/api/settings", body={"auto_sign": False})
-        self.assertEqual(st_post_unauth, 401)
-
-        # 5. 带有效 Cookie 访问 /api/state 成功
         st_ok, d_ok, _, _ = self._req("GET", "/api/state", headers={"Cookie": session_cookie})
         self.assertEqual(st_ok, 200)
         self.assertTrue(d_ok["auth_enabled"])
 
-        # 6. 退出登录后原 Cookie 失效
-        st_out, _, _, _ = self._req("POST", "/api/auth/logout", body={}, headers={"Cookie": session_cookie})
-        self.assertEqual(st_out, 200)
-        st_after_out, _, _, _ = self._req("GET", "/api/state", headers={"Cookie": session_cookie})
-        self.assertEqual(st_after_out, 401)
-
-        # 7. 错误密码登录触发 401，连续 5 次后触发 429 限流
-        for _ in range(server.LOGIN_MAX_FAILURES):
-            st_bad, _, _, _ = self._req("POST", "/api/auth/login", body={"password": "wrong-password"})
-            self.assertEqual(st_bad, 401)
-        st_429, _, _, _ = self._req("POST", "/api/auth/login", body={"password": "my-secret-pass"})
-        self.assertEqual(st_429, 429)
-
-        # 8. 清除限流后用正确密码登录成功，并关闭口令保护
-        server._clear_login_failures("127.0.0.1")
-        st_in, d_in, _, sc_in = self._req("POST", "/api/auth/login", body={"password": "my-secret-pass"})
-        self.assertEqual(st_in, 200)
-        self.assertTrue(d_in["authenticated"])
-        cookie2 = sc_in[0].split(";", 1)[0]
-
-        # 错当前密码不能关闭
-        st_bad_dis, _, _, _ = self._req(
-            "POST",
-            "/api/auth/password",
-            body={"action": "disable", "current_password": "nope"},
-            headers={"Cookie": cookie2},
-        )
-        self.assertEqual(st_bad_dis, 400)
-
-        # 正确当前密码关闭
+        # 5. 禁止关闭访问口令保护
         st_dis, d_dis, _, _ = self._req(
             "POST",
             "/api/auth/password",
             body={"action": "disable", "current_password": "my-secret-pass"},
-            headers={"Cookie": cookie2},
+            headers={"Cookie": session_cookie},
         )
-        self.assertEqual(st_dis, 200)
-        self.assertFalse(d_dis["auth_enabled"])
+        self.assertEqual(st_dis, 400)
+        self.assertFalse(d_dis["ok"])
 
-        # 关闭后无 Cookie 恢复可访问
-        st_open, d_open, _, _ = self._req("GET", "/api/state")
-        self.assertEqual(st_open, 200)
-        self.assertFalse(d_open["auth_enabled"])
+        # 6. 修改口令（错当前口令 400，正确当前口令 200 并签发新会话）
+        st_bad_chg, _, _, _ = self._req(
+            "POST",
+            "/api/auth/password",
+            body={"action": "set", "current_password": "wrong", "new_password": "new-secret-pass"},
+            headers={"Cookie": session_cookie},
+        )
+        self.assertEqual(st_bad_chg, 400)
+
+        st_chg, _, _, sc_chg = self._req(
+            "POST",
+            "/api/auth/password",
+            body={"action": "set", "current_password": "my-secret-pass", "new_password": "new-secret-pass"},
+            headers={"Cookie": session_cookie},
+        )
+        self.assertEqual(st_chg, 200)
+        cookie_new = sc_chg[0].split(";", 1)[0]
+        self.assertEqual(self._req("GET", "/api/state", headers={"Cookie": session_cookie})[0], 401)
+        self.assertEqual(self._req("GET", "/api/state", headers={"Cookie": cookie_new})[0], 200)
+
+        # 7. 退出登录后 Cookie 失效
+        st_out, _, _, _ = self._req("POST", "/api/auth/logout", body={}, headers={"Cookie": cookie_new})
+        self.assertEqual(st_out, 200)
+        self.assertEqual(self._req("GET", "/api/state", headers={"Cookie": cookie_new})[0], 401)
+
+        # 8. 错误密码触发 401，连续 5 次后触发 429 限流，清限流后用新口令登录成功
+        for _ in range(server.LOGIN_MAX_FAILURES):
+            self.assertEqual(self._req("POST", "/api/auth/login", body={"password": "my-secret-pass"})[0], 401)
+        self.assertEqual(self._req("POST", "/api/auth/login", body={"password": "new-secret-pass"})[0], 429)
+
+        server._clear_login_failures("127.0.0.1")
+        st_in, d_in, _, _ = self._req("POST", "/api/auth/login", body={"password": "new-secret-pass"})
+        self.assertEqual(st_in, 200)
+        self.assertTrue(d_in["authenticated"])
 
     def test_concurrent_jobs_no_race_or_overwrite(self):
+        auth_hdr = self._setup_and_login()
+
         # 写入两个账号
         def _seed(c):
             c["accounts"] = [
@@ -421,7 +450,7 @@ class TestServerHTTPAndFeatures(unittest.TestCase):
 
             def _call_all():
                 barrier.wait()
-                st, _, _, _ = self._req("POST", "/api/checkin/all", body={})
+                st, _, _, _ = self._req("POST", "/api/checkin/all", body={}, headers=auth_hdr)
                 codes.append(st)
 
             t1 = threading.Thread(target=_call_all)
@@ -451,9 +480,9 @@ class TestServerHTTPAndFeatures(unittest.TestCase):
                 return {"id": acc_id, "label": acc_id, "status": "ok", "ok": True, "rewards": [], "summary": "ok"}
 
             with mock.patch.object(server, "_execute_account_checkin", side_effect=_split_exec):
-                st1, b1, _, _ = self._req("POST", "/api/checkin/acc_1", body={})
-                st2, b2, _, _ = self._req("POST", "/api/checkin/acc_2", body={})
-                st1_dup, _, _, _ = self._req("POST", "/api/checkin/acc_1", body={})
+                st1, b1, _, _ = self._req("POST", "/api/checkin/acc_1", body={}, headers=auth_hdr)
+                st2, b2, _, _ = self._req("POST", "/api/checkin/acc_2", body={}, headers=auth_hdr)
+                st1_dup, _, _, _ = self._req("POST", "/api/checkin/acc_1", body={}, headers=auth_hdr)
                 self.assertEqual(st1, 200)
                 self.assertEqual(st2, 200)
                 self.assertEqual(st1_dup, 409)
@@ -500,7 +529,11 @@ class TestServerHTTPAndFeatures(unittest.TestCase):
             json.dump(legacy, f)
         server.reset_cfg_cache()
 
-        st, state_body, _, _ = self._req("GET", "/api/state")
+        # 未初始化口令前不可免鉴权读取旧账号数据
+        self.assertEqual(self._req("GET", "/api/state")[0], 401)
+        auth_hdr = self._setup_and_login("upgrade-pass-123")
+
+        st, state_body, _, _ = self._req("GET", "/api/state", headers=auth_hdr)
         self.assertEqual(st, 200)
         acc = state_body["accounts"][0]
         self.assertEqual(len(acc["history"]), 1)
@@ -654,12 +687,20 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
                     "TRIM_TEMP_LOGFILE": temp_log,
                 })
 
-                # 3a. install_callback 写入自定义端口
-                env_inst = dict(base_env, wizard_port=str(port))
+                # 3a. install_callback 写入自定义端口与初始访问口令哈希（绝不留明文）
+                env_inst = dict(base_env, wizard_port=str(port), wizard_password="InitPassword2026")
                 r_inst = subprocess.run([os.path.join(cmd_dir, "install_callback")], env=env_inst, capture_output=True, text=True)
                 self.assertEqual(r_inst.returncode, 0, r_inst.stderr)
                 with open(os.path.join(pkg_var, "port.conf"), encoding="utf-8") as pf:
                     self.assertEqual(pf.read().strip(), str(port))
+                cfg_file = os.path.join(pkg_var, "wps-config.json")
+                with open(cfg_file, encoding="utf-8") as cf:
+                    cfg_raw = cf.read()
+                self.assertNotIn("InitPassword2026", cfg_raw)
+                cfg_obj = json.loads(cfg_raw)
+                self.assertTrue(cfg_obj["auth"]["enabled"])
+                self.assertEqual(len(cfg_obj["auth"]["password_hash"]), 64)
+                self.assertEqual(os.stat(cfg_file).st_mode & 0o777, 0o600)
 
                 # 3b. upgrade_callback 不传 wizard_port，必须保留用户自定义端口
                 r_upg = subprocess.run([os.path.join(cmd_dir, "upgrade_callback")], env=base_env, capture_output=True, text=True)
@@ -697,6 +738,54 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
                     conn.close()
                     self.assertEqual(resp.status, 200)
                     self.assertEqual(h_data["app"], "wpssign")
+
+                    # 3d-1. 验证默认强制开启鉴权：未登录访问 /api/state 返回 401，用向导初始口令登录返回 200
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    conn.request("GET", "/api/state")
+                    resp_un = conn.getresponse()
+                    resp_un.read()
+                    conn.close()
+                    self.assertEqual(resp_un.status, 401)
+
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    conn.request(
+                        "POST",
+                        "/api/auth/login",
+                        body=json.dumps({"password": "InitPassword2026"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    resp_in = conn.getresponse()
+                    resp_in.read()
+                    conn.close()
+                    self.assertEqual(resp_in.status, 200)
+
+                    # 3d-2. 验证 config_callback 安全重置口令：重置后旧口令失效、新口令可登录
+                    env_cfg_pw = dict(base_env, wizard_port=str(port), wizard_password="ResetPassword999")
+                    r_cfg_pw = subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_cfg_pw, capture_output=True, text=True)
+                    self.assertEqual(r_cfg_pw.returncode, 0, r_cfg_pw.stderr)
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    conn.request(
+                        "POST",
+                        "/api/auth/login",
+                        body=json.dumps({"password": "InitPassword2026"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    r_old = conn.getresponse()
+                    r_old.read()
+                    conn.close()
+                    self.assertEqual(r_old.status, 401)
+
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    conn.request(
+                        "POST",
+                        "/api/auth/login",
+                        body=json.dumps({"password": "ResetPassword999"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    r_new = conn.getresponse()
+                    r_new.read()
+                    conn.close()
+                    self.assertEqual(r_new.status, 200)
 
                     # 3d-2. 尝试通过 config_callback 切换到被占用的新端口：必须拒绝、不改 port.conf 且保持原服务运行
                     busy_port = _find_free_port()

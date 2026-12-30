@@ -820,7 +820,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   <footer class="foot">
     <span>本地加密直连官方 · 凭据仅存本机(0600)</span>
     <span>·</span>
-    <span id="footVer">v1.2.3</span>
+    <span id="footVer">v1.2.4</span>
     <span>·</span>
     <button class="foot-link" id="btnFootFeedback" type="button" title="点击复制反馈邮箱">问题反馈：<span id="footEmail">1182248344@qq.com</span></button>
     <span id="footRepoSep" hidden>·</span>
@@ -936,47 +936,28 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <div class="inline-msg" id="notifyTestResult" hidden></div>
       </div>
 
-      <!-- 4. 访问安全（可选 Web 口令） -->
+      <!-- 4. 访问安全（默认强制开启 Web 访问口令） -->
       <div class="drawer-sec">
         <div class="drawer-sec-title">
-          <span>访问安全（可选口令）</span>
-          <span class="badge muted" id="authStatusBadge">未开启（默认）</span>
+          <span>访问安全（强制口令保护）</span>
+          <span class="badge ok" id="authStatusBadge">已开启保护</span>
         </div>
-        <div class="help-text" style="margin-top:0;margin-bottom:11px">默认关闭，适合纯局域网场景；若经公网或反向代理访问，建议开启 Web 口令保护。</div>
+        <div class="help-text" style="margin-top:0;margin-bottom:11px">为保障局域网与远程访问安全，全部业务与管理接口默认始终受访问口令保护（PBKDF2-HMAC-SHA256 + HttpOnly 会话 + 防爆破限流）。</div>
 
-        <!-- 未开启时：设置新口令 -->
-        <div id="authSetupPane">
-          <div class="field">
-            <div class="field-label"><span>设置访问口令（至少 6 位）</span></div>
-            <div class="input-group">
-              <input class="input" type="password" id="authNewPwd" autocomplete="new-password" placeholder="输入 6–128 位口令">
-              <button class="eye-btn" type="button" data-eye="authNewPwd" aria-label="显示或隐藏口令">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-              </button>
-            </div>
-          </div>
-          <div class="field">
-            <div class="field-label"><span>确认访问口令</span></div>
-            <input class="input" type="password" id="authConfirmPwd" autocomplete="new-password" placeholder="再次输入相同口令">
-          </div>
-          <button class="btn sm" id="btnAuthEnable" type="button">开启口令保护</button>
-        </div>
-
-        <!-- 已开启时：修改 / 关闭 / 退出 -->
-        <div id="authManagePane" hidden>
+        <div id="authManagePane">
           <div class="field">
             <div class="field-label"><span>当前口令</span></div>
             <div class="input-group">
-              <input class="input" type="password" id="authCurPwd" autocomplete="current-password" placeholder="修改或关闭口令时必填">
+              <input class="input" type="password" id="authCurPwd" autocomplete="current-password" placeholder="修改口令时必填">
               <button class="eye-btn" type="button" data-eye="authCurPwd" aria-label="显示或隐藏当前口令">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
           </div>
           <div class="field">
-            <div class="field-label"><span>新口令（仅修改时填写）</span></div>
+            <div class="field-label"><span>新口令（6–128 位）</span></div>
             <div class="input-group">
-              <input class="input" type="password" id="authChangePwd" autocomplete="new-password" placeholder="输入新的 6–128 位口令">
+              <input class="input" type="password" id="authChangePwd" autocomplete="new-password" placeholder="输入新的 6–128 位访问口令">
               <button class="eye-btn" type="button" data-eye="authChangePwd" aria-label="显示或隐藏新口令">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
@@ -984,13 +965,12 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
           </div>
           <div class="row-gap">
             <button class="btn sm" id="btnAuthChange" type="button">修改口令</button>
-            <button class="btn sm danger-soft" id="btnAuthDisable" type="button">关闭口令</button>
             <button class="btn sm ghost" id="btnAuthLogout" type="button">退出登录</button>
           </div>
         </div>
 
         <div class="inline-msg" id="authSecMsg" hidden></div>
-        <div class="help-text">如忘记口令，可在 NAS 本地编辑 <code>wps-config.json</code> 将 <code>auth.enabled</code> 设为 <code>false</code> 后重启应用。</div>
+        <div class="help-text">如忘记口令，可在飞牛「应用配置」中直接填写新口令重置，或在 NAS 本机删除 <code>wps-config.json</code> 中的 <code>auth</code> 字段并重启应用后重新初始化。</div>
       </div>
 
       <!-- 5. 手动导入 / 运行日志 / 关于 -->
@@ -1017,7 +997,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <div class="row-between" style="padding:8px 2px 0">
           <div style="font-size:12.5px;color:var(--muted)">
             <b style="color:var(--txt)" id="aboutAppName">WPS 签到助手（第三方）</b>
-            <span id="aboutVer" style="margin-left:6px">v1.2.3</span>
+            <span id="aboutVer" style="margin-left:6px">v1.2.4</span>
           </div>
           <div class="row-gap">
             <a class="btn xs ghost" id="btnAboutRepo" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none" hidden>GitHub</a>
@@ -1183,7 +1163,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 
 <div class="toast-wrap" aria-live="polite"><div class="toast" id="toastEl"></div></div>
 
-<!-- ==================== 可选访问口令锁屏遮罩 ==================== -->
+<!-- ==================== 访问口令锁屏 / 首次初始化遮罩 ==================== -->
 <div class="auth-lock" id="authLockScreen" hidden>
   <div class="auth-lock-card" role="dialog" aria-modal="true" aria-labelledby="lockAppName">
     <div class="auth-lock-hd">
@@ -1195,19 +1175,42 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         </svg>
       </div>
       <h1 id="lockAppName">WPS 签到助手（第三方）</h1>
-      <p>已开启访问口令保护，请输入口令解锁</p>
+      <p id="lockSubDesc">已开启访问口令保护，请输入口令解锁</p>
     </div>
-    <div class="field">
-      <div class="input-group">
-        <input class="input" type="password" id="lockPwdInput" autocomplete="current-password" placeholder="请输入访问口令">
-        <button class="eye-btn" type="button" data-eye="lockPwdInput" aria-label="显示或隐藏口令">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-        </button>
+
+    <!-- 常规登录解锁面板 -->
+    <div id="lockLoginPane">
+      <div class="field">
+        <div class="input-group">
+          <input class="input" type="password" id="lockPwdInput" autocomplete="current-password" placeholder="请输入访问口令">
+          <button class="eye-btn" type="button" data-eye="lockPwdInput" aria-label="显示或隐藏口令">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
       </div>
+      <button class="btn" id="btnLockSubmit" type="button" style="width:100%">解锁进入</button>
     </div>
-    <div class="inline-msg err" id="lockErrBox" hidden style="margin-top:0;margin-bottom:12px"></div>
-    <button class="btn" id="btnLockSubmit" type="button" style="width:100%">解锁进入</button>
-    <div class="auth-lock-foot">如忘记口令，可在 NAS 本地将配置 <code>auth.enabled</code> 改为 <code>false</code> 后重启应用。</div>
+
+    <!-- 首次使用 / 老版本升级后初始化口令面板 -->
+    <div id="lockSetupPane" hidden>
+      <div class="field">
+        <div class="field-label"><span>设置 Web 访问口令（至少 6 位）</span></div>
+        <div class="input-group">
+          <input class="input" type="password" id="lockSetupPwd1" autocomplete="new-password" placeholder="请输入 6–128 位访问口令">
+          <button class="eye-btn" type="button" data-eye="lockSetupPwd1" aria-label="显示或隐藏口令">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-label"><span>确认访问口令</span></div>
+        <input class="input" type="password" id="lockSetupPwd2" autocomplete="new-password" placeholder="请再次输入相同口令">
+      </div>
+      <button class="btn" id="btnLockSetupSubmit" type="button" style="width:100%">设置口令并进入</button>
+    </div>
+
+    <div class="inline-msg err" id="lockErrBox" hidden style="margin-top:12px"></div>
+    <div class="auth-lock-foot">如忘记口令，可在飞牛「应用配置」中直接重置口令，或删除本机 <code>wps-config.json</code> 中的 <code>auth</code> 字段后重启应用。</div>
   </div>
 </div>
 
@@ -1263,11 +1266,11 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   };
 
   var STATE = {
-    version: "1.2.3",
+    version: "1.2.4",
     app_name: "WPS 签到助手（第三方）",
     feedback_email: "1182248344@qq.com",
     repo_url: "",
-    auth_enabled: false,
+    auth_enabled: true,
     today: "",
     auto_sign: true,
     auto_time: "07:30",
@@ -1356,7 +1359,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         if(typeof data.ok === "undefined") data.ok = res.ok;
         data._status = res.status;
         if(res.status === 401 && data.auth_required){
-          enterLockedState(data.msg || "请先输入访问口令登录");
+          enterLockedState(data.msg || "请先输入访问口令登录", !!data.setup_required);
         }
         return data;
       });
@@ -1508,7 +1511,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   /* ==================== 主界面渲染 ==================== */
   function renderTopbar(){
     var appName = STATE.app_name || "WPS 签到助手（第三方）";
-    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.3";
+    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.4";
     $("appTitle").textContent = appName;
     $("lockAppName").textContent = appName;
     $("aboutAppName").textContent = appName;
@@ -1852,14 +1855,9 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   }
 
   function updateAuthSettingsUI(){
-    var enabled = !!STATE.auth_enabled;
     var badge = $("authStatusBadge");
-    badge.textContent = enabled ? "已开启保护" : "未开启（默认）";
-    badge.className = "badge " + (enabled ? "ok" : "muted");
-    $("authSetupPane").hidden = enabled;
-    $("authManagePane").hidden = !enabled;
-    $("authNewPwd").value = "";
-    $("authConfirmPwd").value = "";
+    badge.textContent = "已开启保护";
+    badge.className = "badge ok";
     $("authCurPwd").value = "";
     $("authChangePwd").value = "";
     $("authSecMsg").hidden = true;
@@ -1870,33 +1868,6 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     box.className = "inline-msg " + (kind || "");
     box.textContent = msg || "";
     box.hidden = !msg;
-  }
-
-  function enableAuthPassword(){
-    var p1 = $("authNewPwd").value;
-    var p2 = $("authConfirmPwd").value;
-    if(!p1 || p1.length < 6){
-      showAuthSecMsg("口令长度不能少于 6 位", "err");
-      return;
-    }
-    if(p1 !== p2){
-      showAuthSecMsg("两次输入的口令不一致，请核对", "err");
-      return;
-    }
-    var btn = $("btnAuthEnable");
-    btn.disabled = true;
-    apiRequest("POST", "./api/auth/password", { action: "set", new_password: p1 }).then(function(d){
-      btn.disabled = false;
-      if(!d.ok){
-        showAuthSecMsg(d.msg || "开启失败", "err");
-        return;
-      }
-      STATE.auth_enabled = true;
-      renderTopbar();
-      updateAuthSettingsUI();
-      showAuthSecMsg(d.msg || "已开启 Web 访问口令保护", "ok");
-      toast("已开启 Web 访问口令保护", "ok");
-    });
   }
 
   function changeAuthPassword(){
@@ -1928,39 +1899,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     });
   }
 
-  function disableAuthPassword(){
-    var cur = $("authCurPwd").value;
-    if(!cur){
-      showAuthSecMsg("请先输入当前口令后再关闭口令保护", "err");
-      return;
-    }
-    openConfirm({
-      title: "关闭访问口令保护",
-      desc: "确认关闭 Web 访问口令保护？关闭后可直接访问管理页面（建议仅在局域网环境使用）。",
-      okText: "确认关闭",
-      onOk: function(){
-        var btn = $("btnAuthDisable");
-        btn.disabled = true;
-        apiRequest("POST", "./api/auth/password", {
-          action: "disable",
-          current_password: cur
-        }).then(function(d){
-          btn.disabled = false;
-          if(!d.ok){
-            showAuthSecMsg(d.msg || "关闭口令失败", "err");
-            return;
-          }
-          STATE.auth_enabled = false;
-          renderTopbar();
-          updateAuthSettingsUI();
-          showAuthSecMsg(d.msg || "已关闭 Web 访问口令保护", "ok");
-          toast("已关闭访问口令保护", "ok");
-        });
-      }
-    });
-  }
-
-  function enterLockedState(msg){
+  function enterLockedState(msg, setupRequired){
     if(statePollTimer){ clearTimeout(statePollTimer); statePollTimer = null; }
     authLocked = true;
     STATE.auth_enabled = true;
@@ -1972,19 +1911,64 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     closeRenameModal();
     closeTextModal();
     closeConfirm();
+    var isSetup = !!setupRequired;
     $("lockAppName").textContent = STATE.app_name || "WPS 签到助手（第三方）";
+    $("lockSubDesc").textContent = isSetup
+      ? "首次使用请先设置 Web 访问口令（原有账号与配置将完整保留）"
+      : "已开启访问口令保护，请输入口令解锁";
+    $("lockLoginPane").hidden = isSetup;
+    $("lockSetupPane").hidden = !isSetup;
     $("lockPwdInput").value = "";
+    $("lockSetupPwd1").value = "";
+    $("lockSetupPwd2").value = "";
     $("lockErrBox").hidden = !msg;
     $("lockErrBox").textContent = msg || "";
     $("authLockScreen").hidden = false;
-    setTimeout(function(){ $("lockPwdInput").focus(); }, 30);
+    setTimeout(function(){
+      if(isSetup) $("lockSetupPwd1").focus();
+      else $("lockPwdInput").focus();
+    }, 30);
   }
 
   function exitLockedState(){
     authLocked = false;
     $("authLockScreen").hidden = true;
     $("lockPwdInput").value = "";
+    $("lockSetupPwd1").value = "";
+    $("lockSetupPwd2").value = "";
     $("lockErrBox").hidden = true;
+  }
+
+  function submitInitialSetup(){
+    var p1 = $("lockSetupPwd1").value;
+    var p2 = $("lockSetupPwd2").value;
+    var errBox = $("lockErrBox");
+    if(!p1 || p1.length < 6){
+      errBox.textContent = "访问口令长度不能少于 6 位";
+      errBox.hidden = false;
+      return;
+    }
+    if(p1 !== p2){
+      errBox.textContent = "两次输入的口令不一致，请核对";
+      errBox.hidden = false;
+      return;
+    }
+    var btn = $("btnLockSetupSubmit");
+    btn.disabled = true;
+    btn.textContent = "保存并进入中…";
+    errBox.hidden = true;
+    apiRequest("POST", "./api/auth/setup", { new_password: p1 }).then(function(d){
+      btn.disabled = false;
+      btn.textContent = "设置口令并进入";
+      if(!d.ok){
+        errBox.textContent = d.msg || "初始化口令失败";
+        errBox.hidden = false;
+        return;
+      }
+      exitLockedState();
+      toast("访问口令已设置，欢迎使用", "ok");
+      fetchState().then(schedulePoll);
+    });
   }
 
   function submitUnlock(){
@@ -2003,6 +1987,10 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       btn.disabled = false;
       btn.textContent = "解锁进入";
       if(!d.ok){
+        if(d.setup_required){
+          enterLockedState(d.msg || "请先设置初始访问口令", true);
+          return;
+        }
         errBox.textContent = d.msg || "口令错误，请重试";
         errBox.hidden = false;
         $("lockPwdInput").select();
@@ -2017,7 +2005,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   function doLogout(){
     apiRequest("POST", "./api/auth/logout", {}).then(function(){
       toast("已退出登录");
-      enterLockedState("");
+      enterLockedState("", false);
     });
   }
 
@@ -2958,17 +2946,16 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   $("btnCheckValidAll").addEventListener("click", checkValidAll);
   $("btnCheckinAll").addEventListener("click", startCheckinAll);
 
-  // 可选访问口令事件
-  $("btnAuthEnable").addEventListener("click", enableAuthPassword);
+  // 访问口令事件（默认强制开启）
   $("btnAuthChange").addEventListener("click", changeAuthPassword);
-  $("btnAuthDisable").addEventListener("click", disableAuthPassword);
   $("btnAuthLogout").addEventListener("click", doLogout);
   $("btnLockSubmit").addEventListener("click", submitUnlock);
+  $("btnLockSetupSubmit").addEventListener("click", submitInitialSetup);
   $("lockPwdInput").addEventListener("keydown", function(e){
     if(e.key === "Enter") submitUnlock();
   });
-  $("authConfirmPwd").addEventListener("keydown", function(e){
-    if(e.key === "Enter") enableAuthPassword();
+  $("lockSetupPwd2").addEventListener("keydown", function(e){
+    if(e.key === "Enter") submitInitialSetup();
   });
 
   // 任务开关委托
@@ -3162,8 +3149,8 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     apiRequest("GET", "./api/auth/status").then(function(st){
       if(st && st.app_name) STATE.app_name = st.app_name;
       if(st && st.version) STATE.version = st.version;
-      if(st && st.auth_enabled && !st.authenticated){
-        enterLockedState("");
+      if(!st || !st.authenticated){
+        enterLockedState("", !!(st && st.setup_required));
         return;
       }
       exitLockedState();
