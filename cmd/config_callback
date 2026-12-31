@@ -47,8 +47,9 @@ if [ -n "${wizard_port:-}" ]; then
 fi
 
 RESET_PW=0
-if [ -n "${wizard_password:-}" ]; then
-    PW_LEN="${#wizard_password}"
+NEW_RESET_PW="${wizard_reset_password:-}"
+if [ -n "${NEW_RESET_PW}" ]; then
+    PW_LEN="${#NEW_RESET_PW}"
     if [ "${PW_LEN}" -lt 6 ] || [ "${PW_LEN}" -gt 128 ]; then
         write_temp_log "新 Web 访问口令长度须在 6 至 128 个字符之间。"
         exit 1
@@ -86,7 +87,7 @@ fi
 if [ "${RESET_PW}" -eq 1 ] && [ -n "${TRIM_PKGVAR:-}" ]; then
     mkdir -p "${TRIM_PKGVAR}"
     chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
-    if ! WPSSIGN_INIT_PW="${wizard_password}" WPSSIGN_CFG_PATH="${TRIM_PKGVAR}/wps-config.json" "${PYTHON_BIN}" - <<'PY'
+    if ! WPSSIGN_INIT_PW="${NEW_RESET_PW}" WPSSIGN_CFG_PATH="${TRIM_PKGVAR}/wps-config.json" "${PYTHON_BIN}" - <<'PY'
 import hashlib, json, os, secrets
 
 pw = os.environ.get("WPSSIGN_INIT_PW", "")

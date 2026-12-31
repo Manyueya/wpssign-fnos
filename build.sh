@@ -139,6 +139,15 @@ if isinstance(wiz_install, list):
     if not pw_items:
         errors.append("wizard/install 缺少初始访问口令字段 wizard_password (type=password)")
 
+if isinstance(wiz_config, list):
+    cfg_dup_pw = [
+        it for step in wiz_config if isinstance(step, dict)
+        for it in (step.get("items") or [])
+        if isinstance(it, dict) and it.get("field") == "wizard_password"
+    ]
+    if cfg_dup_pw:
+        errors.append("wizard/config 不得与 wizard/install 共用同名 wizard_password 字段（防止飞牛平台回填安装口令），应使用 wizard_reset_password")
+
 if isinstance(wiz_upgrade, list):
     upg_port_items = [
         it for step in wiz_upgrade if isinstance(step, dict)

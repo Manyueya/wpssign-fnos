@@ -36,7 +36,7 @@ import notifier
 import wps_api
 import wps_auth
 
-APP_VERSION = "1.2.4"
+APP_VERSION = "1.2.5"
 APP_NAME = "WPS 签到助手（第三方）"
 FEEDBACK_EMAIL = "1182248344@qq.com"
 REPO_URL = "https://github.com/Manyueya/wpssign-fnos"
@@ -315,6 +315,31 @@ def _normalize_account(acc: dict) -> dict:
     if not last_auto_date and last_status == "ok" and a.get("last_sign_date"):
         last_auto_date = str(a.get("last_sign_date") or "")
 
+    raw_me = a.get("month_expire")
+    try:
+        month_expire = int(raw_me) if (raw_me is not None and not isinstance(raw_me, bool)) else None
+        if month_expire is not None and month_expire < 0:
+            month_expire = None
+    except (TypeError, ValueError):
+        month_expire = None
+
+    raw_mall_url = str(a.get("mall_url") or "").strip()
+    mall_url = raw_mall_url if wps_api.is_safe_wps_portal_url(raw_mall_url) else wps_api.POINTS_MALL_DEFAULT_URL
+
+    raw_fd = a.get("fragment_days")
+    try:
+        fragment_days = int(raw_fd) if (raw_fd is not None and not isinstance(raw_fd, bool)) else None
+        if fragment_days is not None and fragment_days < 0:
+            fragment_days = None
+    except (TypeError, ValueError):
+        fragment_days = None
+    try:
+        fragment_target = int(a.get("fragment_target") or 7)
+        if not (3 <= fragment_target <= 14):
+            fragment_target = 7
+    except (TypeError, ValueError):
+        fragment_target = 7
+
     out = {
         "id": str(a.get("id") or secrets.token_hex(8)),
         "label": str(a.get("label") or "").strip(),
@@ -329,6 +354,14 @@ def _normalize_account(acc: dict) -> dict:
         "last_sign_status": last_status,
         "last_integral": a.get("last_integral"),
         "last_delta": a.get("last_delta"),
+        "month_expire": month_expire,
+        "mall_url": mall_url,
+        "vip_active": a.get("vip_active") if isinstance(a.get("vip_active"), bool) else None,
+        "vip_name": str(a.get("vip_name") or "").strip()[:32],
+        "vip_expire_date": str(a.get("vip_expire_date") or "").strip()[:16],
+        "fragment_days": fragment_days,
+        "fragment_target": fragment_target,
+        "fragment_reward": str(a.get("fragment_reward") or "").strip()[:32],
         "days": int(a.get("days") or 0),
         "lingxi_credits": a.get("lingxi_credits"),
         "last_rewards": last_rewards,
@@ -704,6 +737,14 @@ def _account_view(acc: dict, today: str = None, running_ids: set = None) -> dict
         "last_sign_status": last_status,
         "last_integral": acc.get("last_integral"),
         "last_delta": acc.get("last_delta"),
+        "month_expire": acc.get("month_expire"),
+        "mall_url": acc.get("mall_url") if wps_api.is_safe_wps_portal_url(acc.get("mall_url")) else wps_api.POINTS_MALL_DEFAULT_URL,
+        "vip_active": acc.get("vip_active"),
+        "vip_name": acc.get("vip_name") or "",
+        "vip_expire_date": acc.get("vip_expire_date") or "",
+        "fragment_days": acc.get("fragment_days"),
+        "fragment_target": int(acc.get("fragment_target") or 7),
+        "fragment_reward": acc.get("fragment_reward") or "",
         "days": int(acc.get("days") or 0),
         "lingxi_credits": acc.get("lingxi_credits"),
         "last_rewards": list(acc.get("last_rewards") or []),
@@ -870,6 +911,31 @@ def _best_effort_fetch_nickname(cookie: str, expected_uid: str) -> str:
     return ""
 
 
+def _apply_profile_extras(acc: dict, info: dict) -> None:
+    """统一将 get_profile / get_vip_mall_overview / run_all 的只读扩展资产写回账号字典。"""
+    if not isinstance(acc, dict) or not isinstance(info, dict):
+        return
+    if info.get("integral") is not None:
+        acc["last_integral"] = info["integral"]
+    if info.get("month_expire") is not None:
+        acc["month_expire"] = info["month_expire"]
+    if wps_api.is_safe_wps_portal_url(info.get("mall_url")):
+        acc["mall_url"] = info["mall_url"]
+    vs = info.get("vip_status")
+    if isinstance(vs, dict) and vs.get("ok"):
+        acc["vip_active"] = bool(vs.get("is_vip"))
+        acc["vip_name"] = str(vs.get("vip_name") or "")
+        acc["vip_expire_date"] = str(vs.get("expire_date") or "")
+    fp = info.get("fragment_progress")
+    if not (isinstance(fp, dict) and fp.get("found")):
+        fp = ((info.get("module_results") or {}).get("daily_benefits") or {}).get("fragment")
+    if isinstance(fp, dict) and fp.get("found"):
+        acc["fragment_days"] = int(fp.get("signed_days") or 0)
+        acc["fragment_target"] = int(fp.get("target_days") or 7)
+        if fp.get("reward_name"):
+            acc["fragment_reward"] = str(fp.get("reward_name") or "")
+
+
 def _profile_refresh_async(acc_id: str) -> None:
     """后台轻量异步补齐积分/连续天数/昵称（失败静默）。"""
     def _worker():
@@ -892,8 +958,7 @@ def _profile_refresh_async(acc_id: str) -> None:
                     return
                 if fetched_nick and not a.get("nickname"):
                     a["nickname"] = fetched_nick
-                if info.get("integral") is not None:
-                    a["last_integral"] = info["integral"]
+                _apply_profile_extras(a, info)
                 if info.get("days"):
                     a["days"] = int(info["days"])
                 a["last_check"] = now_hm
@@ -1017,6 +1082,10 @@ def _check_single_account_readonly(acc: dict) -> dict:
         "nickname": acc.get("nickname") or "",
         "valid": False,
         "integral": None,
+        "month_expire": None,
+        "mall_url": "",
+        "vip_status": None,
+        "fragment_progress": None,
         "days": int(acc.get("days") or 0),
         "reason": "",
     }
@@ -1028,6 +1097,11 @@ def _check_single_account_readonly(acc: dict) -> dict:
         info = client.get_profile()
         out["valid"] = bool(info.get("valid"))
         out["integral"] = info.get("integral")
+        out["month_expire"] = info.get("month_expire")
+        if wps_api.is_safe_wps_portal_url(info.get("mall_url")):
+            out["mall_url"] = info["mall_url"]
+        out["vip_status"] = info.get("vip_status")
+        out["fragment_progress"] = info.get("fragment_progress")
         out["days"] = int(info.get("days") or 0)
         if info.get("nickname"):
             out["nickname"] = str(info["nickname"]).strip()
@@ -1054,8 +1128,7 @@ def _apply_validity_results(results: list) -> None:
             a["valid"] = bool(r.get("valid"))
             a["valid_reason"] = str(r.get("reason") or "")
             a["last_check"] = now_hm
-            if r.get("integral") is not None:
-                a["last_integral"] = r["integral"]
+            _apply_profile_extras(a, r)
             if r.get("days"):
                 a["days"] = int(r["days"])
             if r.get("nickname"):
@@ -1167,8 +1240,7 @@ def _execute_account_checkin(acc_id: str, tasks_config: dict) -> dict:
             a["last_logs"] = logs_clean
             if res.get("nickname"):
                 a["nickname"] = str(res["nickname"]).strip()
-            if res.get("integral") is not None:
-                a["last_integral"] = res["integral"]
+            _apply_profile_extras(a, res)
             if res.get("delta") is not None:
                 a["last_delta"] = res["delta"]
             if res.get("days"):
@@ -1240,6 +1312,9 @@ def _execute_account_checkin(acc_id: str, tasks_config: dict) -> dict:
         update_cfg(_persist)
         logger.info("签到结束 id=%s label=%s status=%s summary=%s", acc_id, label, status, summary)
 
+        frag_mod = ((res.get("module_results") or {}).get("daily_benefits") or {}).get("fragment") or {}
+        received_7th_vip = bool(res.get("received_7th_vip") or (isinstance(frag_mod, dict) and frag_mod.get("received_7th")))
+
         return {
             "id": acc_id,
             "label": label,
@@ -1247,6 +1322,8 @@ def _execute_account_checkin(acc_id: str, tasks_config: dict) -> dict:
             "ok": (status == "ok"),
             "integral": res.get("integral"),
             "delta": res.get("delta"),
+            "month_expire": res.get("month_expire"),
+            "received_7th_vip": received_7th_vip,
             "rewards": formatted_rewards,
             "summary": summary,
         }
@@ -1294,6 +1371,8 @@ def _send_job_notification(results: list, trigger_title: str) -> None:
 
     lines = [datetime.now().strftime("%Y-%m-%d %H:%M")]
     ok_cnt = 0
+    expiring_notes = []
+    vip_renew_notes = []
     for r in results:
         st = r.get("status")
         lbl = r.get("label") or "账号"
@@ -1310,6 +1389,32 @@ def _send_job_notification(results: list, trigger_title: str) -> None:
         if r.get("rewards"):
             line += "（奖品：%s）" % "、".join(r["rewards"][:5])
         lines.append(line)
+        acc_obj = acct_map.get(r.get("id"))
+        if st == "ok" and r.get("received_7th_vip"):
+            pts = r.get("integral")
+            if pts is None and isinstance(acc_obj, dict):
+                pts = acc_obj.get("last_integral")
+            if isinstance(pts, int) and pts >= 450:
+                vip_renew_notes.append("%s（当前 %d 积分）" % (lbl, pts))
+        me = r.get("month_expire")
+        if me is None:
+            me = acc_obj.get("month_expire") if isinstance(acc_obj, dict) else None
+        if isinstance(me, int) and me > 0:
+            expiring_notes.append("%s 本月底将过期 %d 积分" % (lbl, me))
+
+    if vip_renew_notes:
+        lines.append("")
+        lines.append(
+            "🎉 黄金续期提醒：%s 今日打卡满 7 天已领到免费临时会员！有效期内可直接打开应用「兑会员」0 元纯积分续期 WPS 正式会员。"
+            % "；".join(vip_renew_notes)
+        )
+
+    if expiring_notes:
+        lines.append("")
+        lines.append("⚠️ 积分过期提醒：%s，请尽快前往 WPS 官方积分商城「会员专享」兑换 WPS 会员时长。" % "；".join(expiring_notes))
+    elif ok_cnt > 0:
+        lines.append("")
+        lines.append("提示：WPS 积分可在官方积分商城「会员专享」免费兑换 WPS 超级会员时长（本助手只增不耗，请在官方页自主兑换）。")
 
     if auth_failed_new:
         lines.append("")
@@ -1791,6 +1896,7 @@ class Handler(BaseHTTPRequestHandler):
                 "app_name": APP_NAME,
                 "feedback_email": FEEDBACK_EMAIL,
                 "repo_url": REPO_URL,
+                "points_mall_url": wps_api.POINTS_MALL_DEFAULT_URL,
                 "auth_enabled": True,
                 "today": today,
                 "auto_sign": bool(cfg.get("auto_sign")),
@@ -1829,6 +1935,41 @@ class Handler(BaseHTTPRequestHandler):
                 return
             res = _qr_manager.poll_session(sid, consume=True, include_secret=False)
             self._json(res)
+            return
+
+        if path.startswith("/api/accounts/") and path.endswith("/vip_mall"):
+            acc_id = urllib.parse.unquote(path[len("/api/accounts/"):-len("/vip_mall")]).strip()
+            cfg = load_cfg()
+            acc = _find_account(cfg, acc_id)
+            if not acc:
+                self._json({"ok": False, "msg": "账号不存在"}, 404)
+                return
+            uid = str(acc.get("uid") or "").strip()
+            cookie = str(acc.get("cookie") or "").strip()
+            if not cookie or not uid or not uid.isdigit():
+                self._json({"ok": False, "msg": "账号凭据不完整，请重新扫码"}, 400)
+                return
+            try:
+                client = wps_api.WpsClient(cookie, user_id=int(uid))
+                overview = client.get_vip_mall_overview()
+            except Exception as e:
+                self._json({"ok": False, "msg": "查询官方积分商城失败：%s" % e}, 500)
+                return
+
+            # 同步只读资产（积分、月底过期积分、会员态、7 天打卡进度）到本地配置
+            def _sync_mall(c):
+                target_a = _find_account(c, acc_id)
+                if not target_a:
+                    return
+                _apply_profile_extras(target_a, overview)
+
+            update_cfg(_sync_mall)
+            self._json({
+                "ok": True,
+                "account_id": acc_id,
+                "account_label": acc.get("label") or acc.get("nickname") or "账号",
+                **overview,
+            })
             return
 
         if path.startswith("/api/jobs/"):
@@ -2029,8 +2170,7 @@ class Handler(BaseHTTPRequestHandler):
                         same["label"] = req_label
                     if nickname:
                         same["nickname"] = nickname
-                    if profile.get("integral") is not None:
-                        same["last_integral"] = profile["integral"]
+                    _apply_profile_extras(same, profile)
                     if profile.get("days"):
                         same["days"] = int(profile["days"])
                     if isinstance(profile.get("valid"), bool):
@@ -2052,8 +2192,11 @@ class Handler(BaseHTTPRequestHandler):
                     "valid_reason": str(profile.get("reason") or ""),
                     "last_check": now_hm,
                     "last_integral": profile.get("integral"),
+                    "month_expire": profile.get("month_expire"),
+                    "mall_url": profile.get("mall_url") if wps_api.is_safe_wps_portal_url(profile.get("mall_url")) else wps_api.POINTS_MALL_DEFAULT_URL,
                     "days": int(profile.get("days") or 0),
                 })
+                _apply_profile_extras(acc, profile)
                 c.setdefault("accounts", []).append(acc)
                 res_holder["account"] = copy.deepcopy(acc)
                 res_holder["updated"] = False
@@ -2208,6 +2351,75 @@ class Handler(BaseHTTPRequestHandler):
                 }, 409)
                 return
             self._json({"ok": True, "job_id": job["job_id"], "status": "running"})
+            return
+
+        # 4b. 手动二次确认直兑 WPS 纯积分（0 元）会员（绝不自动触发，仅用户主动确认）
+        if path.startswith("/api/accounts/") and path.endswith("/vip_exchange"):
+            acc_id = urllib.parse.unquote(path[len("/api/accounts/"):-len("/vip_exchange")]).strip()
+            if body.get("confirm") is not True:
+                self._json({"ok": False, "msg": "兑换操作必须经用户显式二次确认（confirm=true）"}, 400)
+                return
+            try:
+                goods_id = int(body.get("goods_id") or 0)
+            except (TypeError, ValueError):
+                goods_id = 0
+            if goods_id <= 0:
+                self._json({"ok": False, "msg": "请选择要兑换的 WPS 会员商品"}, 400)
+                return
+            cfg = load_cfg()
+            acc = _find_account(cfg, acc_id)
+            if not acc:
+                self._json({"ok": False, "msg": "账号不存在"}, 404)
+                return
+            uid = str(acc.get("uid") or "").strip()
+            cookie = str(acc.get("cookie") or "").strip()
+            if not cookie or not uid or not uid.isdigit():
+                self._json({"ok": False, "msg": "账号登录凭据不完整，请重新扫码"}, 400)
+                return
+
+            acc_lock = _get_account_lock(acc_id)
+            if not acc_lock.acquire(blocking=False):
+                self._json({"ok": False, "msg": "该账号正在执行签到或兑换任务，请稍候再试"}, 409)
+                return
+            try:
+                client = wps_api.WpsClient(cookie, user_id=int(uid))
+                res = client.exchange_vip_goods(goods_id)
+                if res.get("ok"):
+                    def _apply_ex(c):
+                        a = _find_account(c, acc_id)
+                        if not a:
+                            return
+                        if res.get("integral") is not None:
+                            a["last_integral"] = res["integral"]
+                        if res.get("month_expire") is not None:
+                            a["month_expire"] = res["month_expire"]
+                        vs = res.get("vip_status")
+                        if isinstance(vs, dict) and vs.get("ok"):
+                            a["vip_active"] = bool(vs.get("is_vip"))
+                            a["vip_name"] = str(vs.get("vip_name") or "")
+                            a["vip_expire_date"] = str(vs.get("expire_date") or "")
+
+                    update_cfg(_apply_ex)
+                    logger.info(
+                        "用户手动直兑 WPS 会员成功 id=%s goods_id=%d goods=%s cost=%s",
+                        acc_id,
+                        goods_id,
+                        res.get("goods_name") or "",
+                        res.get("cost_rice"),
+                    )
+                else:
+                    logger.info(
+                        "用户手动直兑 WPS 会员未完成 id=%s goods_id=%d need_sms=%s msg=%s",
+                        acc_id,
+                        goods_id,
+                        bool(res.get("need_sms")),
+                        res.get("msg") or "",
+                    )
+                self._json(res, 200)
+            except Exception as e:
+                self._json({"ok": False, "need_official_page": True, "msg": "兑换请求异常：%s" % e}, 500)
+            finally:
+                acc_lock.release()
             return
 
         # 5. 设置更新（部分字段即时保存 + 严格校验 + 三态推送脱敏合并）
@@ -2421,8 +2633,7 @@ class Handler(BaseHTTPRequestHandler):
                     nick = str(extracted.get("nickname") or profile.get("nickname") or "").strip()
                     if nick:
                         a["nickname"] = nick
-                    if profile.get("integral") is not None:
-                        a["last_integral"] = profile["integral"]
+                    _apply_profile_extras(a, profile)
                     if profile.get("days"):
                         a["days"] = int(profile["days"])
                     if isinstance(profile.get("valid"), bool):

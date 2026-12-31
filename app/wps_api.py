@@ -3,11 +3,11 @@
 """WPS 签到与多渠道积分福利业务层 - 纯 Python 标准库，零第三方依赖。
 
 核心能力（全部直连 WPS 官方域名，无第三方中转，严守「只增不耗」与零风控绕过原则）：
-  1. 任务中心基础签到（RSA + AES-CBC 本地加密）与日常任务（按 task_event 精准分流）
+  1. 任务中心基础签到（RSA + AES-CBC 本地加密）与双端日常任务（H5 + PC 独有任务补全，按 task_event 精准分流，完成后二次补领待领奖励）
   2. 任务中心免费抽奖（严格仅免费 times > 0 执行，单轮上限 20 次）
-  3. 天天领福利（tiance 动态发现入口 + 兜底，含 7 天碎片打卡领会员、会员试用瓜分报名、独立免费抽奖）
-  4. WPS 灵犀每日签到领智点（官方无任务/活动下线时静默跳过）
-  5. 只读验活与资产查询（page_info + user_stat + month_info）
+  3. 天天领福利（tiance 动态发现 + 跨页组件聚合，含 7 天碎片打卡领会员、会员试用瓜分报名、独立免费抽奖，以及可选 10:00 后顺手免费权益）
+  4. WPS 灵犀每日签到领智点（兼容旧版 tasks 与新版 growth_plan，活动下线时静默跳过）
+  5. 只读验活与资产查询（page_info + user_stat + month_info + 积分商城只读月底过期积分检测）
 """
 import base64
 import copy
@@ -31,12 +31,29 @@ UA = (
 
 BASE_ACT = 'https://personal-act.wps.cn'
 BASE_BUS = 'https://personal-bus.wps.cn'
+BASE_STORE = 'https://le.wps.cn'
+BASE_VAS = 'https://vas.wps.cn'
 TIANCE_MARKET_URL = 'https://tiance.wps.cn/dce/exec/api/market/activity'
 LINGXI_BASES = ('https://lingxi.wps.cn', 'https://lingxi.kdocs.cn')
+
+# 官方积分商城纯积分 WPS 会员类目与会员资格映射（对齐官方 common-exchange-dialog-pc）
+VIP_GOODS_CATE_ID = '43'
+VIP_SKU_PRIORITY = ('vip_365', 'vip_pro_plus', 'vip_pro', 'vip_ai', '40', '20', '12')
+VIP_QUALIFYING_SKUS = ('vip_365', 'vip_pro_plus', 'vip_pro', 'vip_ai', '40', '20')
+VIP_SKU_NAMES = {
+    'vip_365': 'WPS 365 会员',
+    'vip_pro_plus': 'WPS 大会员',
+    'vip_pro': 'WPS 超级会员',
+    'vip_ai': 'WPS AI 会员',
+    '40': 'WPS 超级会员',
+    '20': 'WPS 会员',
+    '12': '稻壳会员',
+}
 
 # 任务中心默认活动入口（支持从 page_info 动态提取组件编号，以下仅作为兜底）
 ACTIVITY = 'HD2025031821201822'
 PAGE = 'YM2025040908558269'
+PAGE_PC = 'YM2025031821202008'
 FILTER_PARAMS = {
     'cs_from': 'web_vipcenter_banner_inpublic',
     'mk_key': '4b9deqIfqNO3KCZrgH17WPH1kdzMoKUEvya',
@@ -52,6 +69,24 @@ CU = {
 CU_LOTTERY = dict(CU)
 CU_LOTTERY['component_number'] = 'ZJ2025092916516585'
 CU_LOTTERY['component_node_id'] = 'FN1762345949vdR1'
+
+# 官方积分商城（纯只读查询月底过期积分与兑换指引入口，绝不执行任何消耗积分操作）
+POINTS_MALL_DEFAULT_URL = 'https://personal-act.wps.cn/rubik2/portal/HD2025091109421588/YM2025091109420092'
+POINTS_MALL_FALLBACK_PORTALS = (
+    {
+        'activity_number': 'HD2025091109421588',
+        'page_number': 'YM2025091109420092',
+        'filter_params': {},
+        'title': '积分商城',
+    },
+    {
+        'activity_number': 'HD2025091109421588',
+        'page_number': 'YM2025091121369865',
+        'filter_params': {},
+        'title': '积分商城',
+    },
+)
+POINTS_MALL_TARGET_TITLES = ('积分商城', '积分兑换', '积分好礼')
 
 # 天天领福利动态入口探测渠道及兜底入口
 TIANCE_BENEFIT_CHANNELS = (
@@ -84,12 +119,13 @@ BENEFIT_TARGET_POSITIONS = {
 }
 BENEFIT_TARGET_TITLES = ('天天领福利', '福利中心', '每日领福利')
 
-# 统一 4 项任务配置默认值（与全局契约严格一致）
+# 统一 5 项任务配置默认值（第 5 项限时免费权益默认关闭，由用户按需开启）
 DEFAULT_TASKS_CONFIG: Dict[str, bool] = {
     'sign_and_tasks': True,
     'task_lottery': True,
     'daily_benefits': True,
     'lingxi_checkin': True,
+    'daily_privilege_select': False,
 }
 
 # 安全上限与过滤策略
@@ -98,20 +134,23 @@ MAX_LOTTERY_DRAWS = 20
 # 明确不可/不应由自动化执行的 task_event
 SKIP_EVENTS = {
     'trade',             # 付费消费/开会员
+    'combo',             # 组合消费任务（如在任务中心完成任意消费）
     'invite',            # 邀请好友助力
     'auth',              # 学生认证等实名认证
     'exchange_traffic',  # 跳苏宁/微博/喜马拉雅等第三方拉新广告
+    'weibo_share',       # 发微博推荐等三方社交外链
 }
-# 保守跳过需要客户端原生回调/推送授权的事件，避免日志大面积无效报错
+# 保守跳过需要客户端原生回调/推送授权/功能实操的事件，避免日志大面积无效报错
 CONSERVATIVE_SKIP_EVENTS = {
     'desktop_install',   # 添加桌面小组件
     'desktop_visit',     # 从桌面小组件来访
-    'subscribe',         # 客户端/小程序消息订阅弹窗
+    'subscribe',         # 需微信 OAuth 订阅授权回调 open_id，纯服务端无法触发
+    'func_exp',          # 需在客户端实际执行 PDF 转换/合并文档等功能体验
 }
 # 标题关键词双保险（防止活动后台缺失或更改 task_event）
 SKIP_KEYWORDS = (
     '消费', '邀请', '微博', '苏宁易购', '喜马拉雅', '开通会员',
-    '学生认证', '完善生日', '桌面小组件', '小组件',
+    '学生认证', '教师认证', '完善生日', '桌面小组件', '小组件',
 )
 
 AUTH_ERROR_KEYWORDS = (
@@ -146,13 +185,29 @@ class WpsRiskError(WpsError):
 
 
 def normalize_tasks_config(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, bool]:
-    """将任务开关配置规范化为标准 4 项布尔字典。"""
+    """将任务开关配置规范化为标准布尔字典。"""
     out = dict(DEFAULT_TASKS_CONFIG)
     if isinstance(cfg, dict):
         for k in DEFAULT_TASKS_CONFIG:
             if k in cfg and cfg[k] is not None:
                 out[k] = bool(cfg[k])
     return out
+
+
+def is_safe_wps_portal_url(url: Any) -> bool:
+    """校验链接是否为合法的 WPS 官方 Rubik 活动页 HTTPS 地址。"""
+    u = str(url or '').strip()
+    if not u:
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(u)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != 'https':
+        return False
+    if (parsed.hostname or '').lower() != 'personal-act.wps.cn':
+        return False
+    return bool(re.match(r'^/rubik2/portal/HD\d+/YM\d+/?$', parsed.path or ''))
 
 
 def _safe_int(value: Any, default: Optional[int] = 0) -> Optional[int]:
@@ -285,6 +340,7 @@ class WpsClient:
         self.prizes: List[Dict[str, Any]] = []
         self.rewards: List[Dict[str, Any]] = []
         self.final_integral: Optional[int] = None
+        self._tiance_links_cache: Optional[List[Dict[str, str]]] = None
 
     # ------------------------------------------------------------ 基础请求 ---
 
@@ -430,9 +486,30 @@ class WpsClient:
             raise WpsError('获取页面信息失败: %s' % msg)
         return data
 
-    def page_info(self) -> Dict[str, Any]:
-        """读取任务中心页面资产、任务列表与动态组件编号。"""
-        d = self.fetch_rubik_page(ACTIVITY, PAGE, FILTER_PARAMS)
+    def page_info(
+        self,
+        *,
+        activity_number: str = ACTIVITY,
+        page_number: str = PAGE,
+        filter_params: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """读取任务中心页面资产、任务列表与动态组件编号（默认 H5 页，可指定 PC 页）。"""
+        fp = FILTER_PARAMS if (filter_params is None and page_number == PAGE) else (filter_params or {})
+        d = self.fetch_rubik_page(activity_number, page_number, fp)
+        default_task_cu = copy.deepcopy(CU) if page_number == PAGE else {
+            'activity_number': activity_number,
+            'page_number': page_number,
+            'component_number': '',
+            'component_node_id': '',
+            'filter_params': fp,
+        }
+        default_lot_cu = copy.deepcopy(CU_LOTTERY) if page_number == PAGE else {
+            'activity_number': activity_number,
+            'page_number': page_number,
+            'component_number': '',
+            'component_node_id': '',
+            'filter_params': fp,
+        }
         out: Dict[str, Any] = {
             'integral': None,
             'tasks': [],
@@ -445,8 +522,9 @@ class WpsClient:
             'days': 0,
             'server_time': 0,
             'sub_ts': 0,
-            'task_cu': copy.deepcopy(CU),
-            'lottery_cu': copy.deepcopy(CU_LOTTERY),
+            'task_cu': default_task_cu,
+            'lottery_cu': default_lot_cu,
+            'page_number': page_number,
         }
         for item in d.get('data') or []:
             if not isinstance(item, dict):
@@ -466,11 +544,11 @@ class WpsClient:
                 out['tasks'] = item['task_center'].get('task_list') or []
                 if item.get('number') and item.get('component_node_id'):
                     out['task_cu'] = {
-                        'activity_number': ACTIVITY,
-                        'page_number': PAGE,
+                        'activity_number': activity_number,
+                        'page_number': page_number,
                         'component_number': item['number'],
                         'component_node_id': item['component_node_id'],
-                        'filter_params': FILTER_PARAMS,
+                        'filter_params': fp,
                     }
             if item.get('server_time'):
                 out['server_time'] = _safe_int(item.get('server_time'), 0) or 0
@@ -480,11 +558,11 @@ class WpsClient:
             if item.get('type') == 45 and item.get('lottery_v2'):
                 if item.get('number') and item.get('component_node_id'):
                     out['lottery_cu'] = {
-                        'activity_number': ACTIVITY,
-                        'page_number': PAGE,
+                        'activity_number': activity_number,
+                        'page_number': page_number,
                         'component_number': item['number'],
                         'component_node_id': item['component_node_id'],
-                        'filter_params': FILTER_PARAMS,
+                        'filter_params': fp,
                     }
                 sessions = item['lottery_v2'].get('lottery_list') or []
                 chosen = None
@@ -685,9 +763,28 @@ class WpsClient:
                 or (month.get('signed') if month.get('ok') else False)
             )
 
+        month_expire: Optional[int] = None
+        mall_url = POINTS_MALL_DEFAULT_URL
+        vip_info: Dict[str, Any] = {}
+        frag_info: Dict[str, Any] = {}
+        if valid:
+            mall = self.get_points_mall_info()
+            if mall.get('ok'):
+                month_expire = mall.get('month_expire')
+                if is_safe_wps_portal_url(mall.get('mall_url')):
+                    mall_url = mall['mall_url']
+                if integral is None and mall.get('user_integral') is not None:
+                    integral = mall['user_integral']
+            vip_info = self.get_vip_status()
+            frag_info = self.get_fragment_progress()
+
         return {
             'uid': self.user_id,
             'integral': integral,
+            'month_expire': month_expire,
+            'mall_url': mall_url,
+            'vip_status': vip_info if vip_info.get('ok') else None,
+            'fragment_progress': frag_info if frag_info.get('found') else None,
             'badge_count': badge_count,
             'days': days,
             'nickname': page.get('nickname') or '',
@@ -698,6 +795,562 @@ class WpsClient:
             'valid': valid,
             'reason': reason,
             'sign_msg': '',
+        }
+
+    # ------------------------------------------------------ 官方积分商城（只读）---
+
+    def _fetch_tiance_raw_links(self) -> List[Dict[str, str]]:
+        """实例级缓存 tiance.wps.cn 活动入口候选列表，避免积分商城与天天领福利重复请求。"""
+        if self._tiance_links_cache is not None:
+            return list(self._tiance_links_cache)
+        raw_links: List[Dict[str, str]] = []
+        for payload in TIANCE_BENEFIT_CHANNELS:
+            try:
+                st, d = self._json(
+                    'POST',
+                    TIANCE_MARKET_URL,
+                    body=payload,
+                    origin='https://vip.wps.cn',
+                    referer='https://vip.wps.cn/',
+                )
+                if st != 200 or d.get('result') not in ('ok', None):
+                    continue
+                self._collect_portal_candidates(d.get('data'), raw_links)
+            except WpsError:
+                continue
+        self._tiance_links_cache = raw_links
+        return list(raw_links)
+
+    def discover_points_mall_portal(self) -> List[Dict[str, Any]]:
+        """只读通过 tiance.wps.cn 动态发现官方「积分商城」入口，失败回退官方默认入口。"""
+        candidates: List[Dict[str, Any]] = []
+        seen = set()
+
+        for item in self._fetch_tiance_raw_links():
+            portal = self._parse_portal_link(item['link'])
+            if not portal:
+                continue
+            title = str(item.get('title') or '').strip()
+            pos = str(portal.get('position') or '').lower()
+            is_mall = (
+                any(t in title for t in POINTS_MALL_TARGET_TITLES)
+                or ('integral' in pos)
+                or ('jf_mall' in pos)
+            )
+            if not is_mall:
+                continue
+            key = (portal['activity_number'], portal['page_number'])
+            if key in seen:
+                continue
+            seen.add(key)
+            portal['title'] = title or '积分商城'
+            candidates.append(portal)
+
+        for fb in POINTS_MALL_FALLBACK_PORTALS:
+            key = (fb['activity_number'], fb['page_number'])
+            if key not in seen:
+                seen.add(key)
+                candidates.append(copy.deepcopy(fb))
+        return candidates
+
+    def get_points_mall_info(self) -> Dict[str, Any]:
+        """纯只读查询官方积分商城：提取 month_expire、安全直达链接与动态组件信息。
+
+        严守「只增不耗」：只读 GET page_info 的 integral_waterfall，绝不触发付费抽奖或秒杀兑换。
+        """
+        out: Dict[str, Any] = {
+            'ok': False,
+            'month_expire': None,
+            'user_integral': None,
+            'mall_url': POINTS_MALL_DEFAULT_URL,
+            'portal': '',
+            'waterfall_cu': None,
+            'exchange_params': {
+                'channel': 'pc_welfare',
+                'source': 'pc_store',
+                'integral_source': 'store',
+            },
+        }
+        portals = self.discover_points_mall_portal()
+        for portal in portals[:2]:
+            act = portal.get('activity_number') or ''
+            pg = portal.get('page_number') or ''
+            if not act or not pg:
+                continue
+            try:
+                data = self.fetch_rubik_page(act, pg, portal.get('filter_params') or {})
+            except WpsError:
+                continue
+            for item in data.get('data') or []:
+                if not isinstance(item, dict):
+                    continue
+                iw = item.get('integral_waterfall')
+                if not isinstance(iw, dict):
+                    continue
+                clean_url = '%s/rubik2/portal/%s/%s' % (BASE_ACT, act, pg)
+                out['ok'] = True
+                out['portal'] = '%s/%s' % (act, pg)
+                if is_safe_wps_portal_url(clean_url):
+                    out['mall_url'] = clean_url
+                me = _safe_int(iw.get('month_expire'), None)
+                if me is not None and me >= 0:
+                    out['month_expire'] = me
+                ui = _safe_int(iw.get('user_integral'), None)
+                if ui is not None and ui >= 0:
+                    out['user_integral'] = ui
+                if item.get('number') and item.get('component_node_id'):
+                    out['waterfall_cu'] = {
+                        'activity_number': act,
+                        'page_number': pg,
+                        'component_number': item['number'],
+                        'component_node_id': item['component_node_id'],
+                        'filter_params': portal.get('filter_params') or {},
+                    }
+                ep = ((iw.get('strategy_config') or {}).get('exchange_params')) or {}
+                if isinstance(ep, dict):
+                    out['exchange_params'] = {
+                        'channel': str(ep.get('channel') or 'pc_welfare'),
+                        'source': str(ep.get('source') or 'pc_store'),
+                        'integral_source': str(ep.get('integral_source') or 'store'),
+                    }
+                return out
+        return out
+
+    def get_vip_status(self) -> Dict[str, Any]:
+        """纯只读查询 WPS 官方当前有效会员态（对齐 ksovas list_merchandise 逻辑）。"""
+        out: Dict[str, Any] = {
+            'ok': False,
+            'is_vip': False,
+            'sku_key': '',
+            'vip_name': '',
+            'expire_time': 0,
+            'expire_date': '',
+            'remain_days': 0,
+            'error': '',
+        }
+        try:
+            st, d = self._json(
+                'GET',
+                BASE_VAS + '/query/api/v1/list_merchandise',
+                params={'scope': 'web-vip', 'group_id': '0'},
+                origin=BASE_ACT,
+                referer=BASE_ACT + '/',
+            )
+        except WpsError as e:
+            out['error'] = str(e)
+            return out
+
+        if st in (401, 403):
+            out['error'] = '未登录或会话已失效'
+            return out
+        if st != 200:
+            out['error'] = _extract_error_msg(d, 'HTTP %d' % st)
+            return out
+
+        payload = d.get('data') if isinstance(d.get('data'), dict) else d
+        merchandises = payload.get('merchandises')
+        if not isinstance(merchandises, list):
+            if d.get('result') not in ('ok', None) and d.get('code') not in (0, 200, 1000000, None):
+                out['error'] = _extract_error_msg(d, '查询会员态失败')
+                return out
+            merchandises = []
+
+        srv_ts = _safe_int(payload.get('server_time') or d.get('server_time'), 0) or int(time.time())
+        if srv_ts > 10_000_000_000:
+            srv_ts //= 1000
+
+        enabled = []
+        for m in merchandises:
+            if not isinstance(m, dict):
+                continue
+            sk = str(m.get('sku_key') or '').strip()
+            if sk not in VIP_SKU_PRIORITY:
+                continue
+            eff = _safe_int(m.get('effect_time'), 0) or 0
+            exp = _safe_int(m.get('expire_time'), 0) or 0
+            if eff > 10_000_000_000:
+                eff //= 1000
+            if exp > 10_000_000_000:
+                exp //= 1000
+            if eff <= srv_ts <= exp:
+                enabled.append((sk, exp))
+
+        out['ok'] = True
+        chosen_sk = ''
+        chosen_exp = 0
+        for sk_pref in VIP_SKU_PRIORITY:
+            matches = [exp for sk, exp in enabled if sk == sk_pref]
+            if matches:
+                chosen_sk = sk_pref
+                chosen_exp = max(matches)
+                break
+
+        if chosen_sk:
+            out['sku_key'] = chosen_sk
+            out['vip_name'] = VIP_SKU_NAMES.get(chosen_sk, 'WPS 会员')
+            out['is_vip'] = chosen_sk in VIP_QUALIFYING_SKUS
+            out['expire_time'] = chosen_exp
+            if chosen_exp > 0:
+                out['expire_date'] = datetime.datetime.fromtimestamp(chosen_exp).strftime('%Y-%m-%d')
+                out['remain_days'] = max(1, int((chosen_exp - srv_ts + 86399) // 86400))
+        else:
+            out['vip_name'] = '非会员'
+            out['is_vip'] = False
+        return out
+
+    def check_exchange_need_sms(self) -> Dict[str, Any]:
+        """纯只读探测官方兑换前是否需要阿里云滑块与短信验证（le.wps.cn/store/v1/exchange/need_sms）。"""
+        out: Dict[str, Any] = {'ok': False, 'need_sms': None, 'msg': ''}
+        try:
+            st, d = self._json(
+                'GET',
+                BASE_STORE + '/store/v1/exchange/need_sms',
+                origin=BASE_ACT,
+                referer=BASE_ACT + '/',
+            )
+        except WpsError as e:
+            out['msg'] = str(e)
+            return out
+
+        if st in (401, 403):
+            out['msg'] = '未登录或会话已失效'
+            return out
+        if st == 200 and (d.get('result') == 'ok' or 'data' in d):
+            out['ok'] = True
+            out['need_sms'] = bool(d.get('data'))
+            out['msg'] = '需要官方滑块/短信安全校验' if out['need_sms'] else '免短信验证（支持软件内直兑）'
+            return out
+        out['msg'] = _extract_error_msg(d, 'HTTP %d' % st)
+        return out
+
+    def fetch_vip_exchange_goods(self, channel: str = 'pc_welfare') -> Dict[str, Any]:
+        """纯只读拉取官方积分商城「会员专享」纯积分 0 元 WPS 会员商品列表。"""
+        out: Dict[str, Any] = {'ok': False, 'goods': [], 'msg': ''}
+        try:
+            st, d = self._json(
+                'GET',
+                BASE_STORE + '/store/v1/goods/list',
+                params={
+                    'offset': '0',
+                    'limit': '30',
+                    'channel': channel or 'pc_welfare',
+                    'cate_id': VIP_GOODS_CATE_ID,
+                },
+                origin=BASE_ACT,
+                referer=BASE_ACT + '/',
+            )
+        except WpsError as e:
+            out['msg'] = str(e)
+            return out
+
+        if st != 200 or d.get('result') != 'ok':
+            out['msg'] = _extract_error_msg(d, '拉取会员商品列表失败')
+            return out
+
+        raw_list = ((d.get('data') or {}).get('list')) or []
+        goods = []
+        for g in raw_list:
+            if not isinstance(g, dict):
+                continue
+            cost_money = g.get('cost_money') or 0
+            try:
+                if float(cost_money) > 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            gtype = str(g.get('goods_type') or '').strip().lower()
+            origin_tag = str(g.get('meta_origin') or '').strip().lower()
+            name = str(g.get('name') or '').strip()
+            if gtype != 'new_privilege' or (origin_tag != 'wps' and 'WPS' not in name.upper()):
+                continue
+            gid = _safe_int(g.get('goods_id'), 0) or 0
+            cost_rice = _safe_int(g.get('cost_rice'), 0) or 0
+            quota = _safe_int(g.get('quota'), 0) or 0
+            if gid <= 0 or cost_rice <= 0 or not name:
+                continue
+            goods.append({
+                'goods_id': gid,
+                'name': name,
+                'subject': str(g.get('subject') or name).strip(),
+                'cost_rice': cost_rice,
+                'cost_money': 0,
+                'quota': max(0, quota),
+                'stock': max(0, _safe_int(g.get('stock'), 0) or 0),
+                'member_limit': str(g.get('member_limit') or '').strip(),
+                'goods_type': gtype,
+                'meta_origin': origin_tag or 'wps',
+            })
+        goods.sort(key=lambda x: (x['cost_rice'], x['goods_id']))
+        out['ok'] = True
+        out['goods'] = goods
+        return out
+
+    @staticmethod
+    def _extract_fragment_progress_from_page(page_data: Dict[str, Any]) -> Dict[str, Any]:
+        """从天天领福利 page_data 中只读解析 7 天打卡领临时会员进度。"""
+        out: Dict[str, Any] = {
+            'found': False,
+            'signed_days': 0,
+            'target_days': 7,
+            'remaining_days': 7,
+            'today_signed': False,
+            'can_receive': False,
+            'received': False,
+            'reward_name': '免费临时会员',
+        }
+        for item in page_data.get('data') or []:
+            if not isinstance(item, dict):
+                continue
+            fc = item.get('fragment_collect')
+            if not isinstance(fc, dict) or not (item.get('type') == 42 or fc.get('sign_records')):
+                continue
+            records = [r for r in (fc.get('sign_records') or []) if isinstance(r, dict)]
+            target_days = len(records) if 3 <= len(records) <= 14 else 7
+            signed_days = sum(1 for r in records if r.get('sign_status') == 'signed')
+            sign_date = WpsClient._resolve_fragment_sign_date(item, records)
+            today_rec = next((r for r in records if r.get('sign_date') == sign_date), {})
+            today_signed = (today_rec.get('sign_status') == 'signed')
+            received = bool(fc.get('has_received') or fc.get('reward_received'))
+            reward_name = ''
+            for r in records:
+                cand = str(r.get('reward_title') or r.get('reward_name') or '').strip()
+                if cand and (r.get('has_big_prize') or '会员' in cand):
+                    reward_name = cand
+                    if '会员' in cand:
+                        break
+            if not reward_name or '会员' not in reward_name:
+                reward_name = '免费临时会员'
+            out.update({
+                'found': True,
+                'signed_days': signed_days,
+                'target_days': target_days,
+                'remaining_days': max(0, target_days - signed_days),
+                'today_signed': today_signed,
+                'can_receive': bool(signed_days >= target_days and not received),
+                'received': received,
+                'reward_name': reward_name or '免费临时会员',
+            })
+            return out
+        return out
+
+    def get_fragment_progress(self) -> Dict[str, Any]:
+        """纯只读探测天天领福利 7 天打卡领临时会员进度（用于展示还差几天获临时会员）。"""
+        portals = self.discover_daily_benefits_portal()
+        for portal in portals[:2]:
+            try:
+                data = self.fetch_rubik_page(
+                    portal['activity_number'],
+                    portal['page_number'],
+                    portal.get('filter_params'),
+                )
+            except WpsError:
+                continue
+            prog = self._extract_fragment_progress_from_page(data)
+            if prog.get('found'):
+                return prog
+        return {
+            'found': False,
+            'signed_days': 0,
+            'target_days': 7,
+            'remaining_days': 7,
+            'today_signed': False,
+            'can_receive': False,
+            'received': False,
+            'reward_name': '免费临时会员',
+        }
+
+    def get_vip_mall_overview(self) -> Dict[str, Any]:
+        """纯只读聚合软件内「WPS 会员兑换中心」所需全部实时状态（绝不扣积分）。"""
+        mall = self.get_points_mall_info()
+        ep = mall.get('exchange_params') or {}
+        channel = str(ep.get('channel') or 'pc_welfare')
+        goods_res = self.fetch_vip_exchange_goods(channel=channel)
+        vip = self.get_vip_status()
+        sms = self.check_exchange_need_sms()
+        frag = self.get_fragment_progress()
+
+        integral = mall.get('user_integral')
+        if integral is None:
+            try:
+                pg = self.page_info()
+                integral = pg.get('integral')
+            except WpsError:
+                pass
+
+        is_vip = bool(vip.get('is_vip')) if vip.get('ok') else None
+        need_sms = sms.get('need_sms') if sms.get('ok') else None
+        enriched_goods = []
+        for g in (goods_res.get('goods') or []):
+            item = dict(g)
+            need_member = bool(item.get('member_limit'))
+            quota = item['quota']
+            cost = item['cost_rice']
+            can_direct = True
+            reason = ''
+            if quota <= 0:
+                can_direct = False
+                reason = '今日已兑完'
+            elif integral is not None and integral < cost:
+                can_direct = False
+                reason = '还差 %d 积分' % (cost - integral)
+            elif need_member and is_vip is False:
+                can_direct = False
+                reason = '需有效 WPS 会员身份'
+            elif need_sms is True:
+                can_direct = False
+                reason = '需官方滑块/短信验证'
+            item['can_exchange_now'] = can_direct
+            item['disabled_reason'] = reason
+            enriched_goods.append(item)
+
+        return {
+            'ok': bool(mall.get('ok') or goods_res.get('ok')),
+            'integral': integral,
+            'month_expire': mall.get('month_expire'),
+            'mall_url': mall.get('mall_url') or POINTS_MALL_DEFAULT_URL,
+            'vip_status': vip,
+            'need_sms': need_sms,
+            'need_sms_checked': bool(sms.get('ok')),
+            'need_sms_msg': sms.get('msg') or '',
+            'fragment_progress': frag,
+            'goods': enriched_goods,
+            'goods_ok': bool(goods_res.get('ok')),
+            'goods_msg': goods_res.get('msg') or '',
+        }
+
+    def exchange_vip_goods(self, goods_id: int) -> Dict[str, Any]:
+        """用户手动二次确认后执行的纯积分 0 元 WPS 会员直兑（5 重安全校验，绝不自动调用）。"""
+        gid = _safe_int(goods_id, 0) or 0
+        if gid <= 0:
+            return {'ok': False, 'need_sms': False, 'need_official_page': False, 'msg': '无效的商品编号'}
+
+        # 1. 拉取官方商城页动态组件编号与当前积分
+        mall = self.get_points_mall_info()
+        mall_url = mall.get('mall_url') or POINTS_MALL_DEFAULT_URL
+        wf_cu = mall.get('waterfall_cu')
+        ep = mall.get('exchange_params') or {'channel': 'pc_welfare', 'source': 'pc_store', 'integral_source': 'store'}
+        if not mall.get('ok') or not wf_cu:
+            return {
+                'ok': False, 'need_sms': False, 'need_official_page': True, 'mall_url': mall_url,
+                'msg': '未能获取官方积分商城兑换组件信息，请点击下方按钮前往官方商城兑换',
+            }
+
+        # 2. 校验目标商品：仅允许纯积分 0 元 WPS 官方会员商品且库存 > 0
+        goods_res = self.fetch_vip_exchange_goods(channel=ep.get('channel') or 'pc_welfare')
+        if not goods_res.get('ok'):
+            return {
+                'ok': False, 'need_sms': False, 'need_official_page': True, 'mall_url': mall_url,
+                'msg': '拉取官方会员商品列表失败：%s' % (goods_res.get('msg') or '请稍后重试'),
+            }
+        target = next((g for g in (goods_res.get('goods') or []) if g['goods_id'] == gid), None)
+        if target is None:
+            return {
+                'ok': False, 'need_sms': False, 'need_official_page': True, 'mall_url': mall_url,
+                'msg': '仅支持软件内直兑 WPS 官方纯积分（0 元）会员商品；该商品不在直兑白名单内，请前往官方商城操作',
+            }
+        if target['quota'] <= 0:
+            return {
+                'ok': False, 'need_sms': False, 'need_official_page': False, 'mall_url': mall_url,
+                'msg': '「%s」今日额度已兑完，请明天再试或选择其他档位' % target['name'],
+            }
+        cur_integral = mall.get('user_integral')
+        if cur_integral is not None and cur_integral < target['cost_rice']:
+            return {
+                'ok': False, 'need_sms': False, 'need_official_page': False, 'mall_url': mall_url,
+                'msg': '积分不足：兑换「%s」需 %d 积分，当前仅 %d 积分' % (target['name'], target['cost_rice'], cur_integral),
+            }
+
+        # 3. 校验当前是否满足 member_limit 会员身份门槛
+        vip = self.get_vip_status()
+        if target.get('member_limit') and vip.get('ok') and not vip.get('is_vip'):
+            frag = self.get_fragment_progress()
+            hint = ''
+            if frag.get('found') and frag.get('remaining_days', 0) > 0:
+                hint = '（天天领福利再打卡 %d 天即可免费领临时会员，领到有效期内再来 0 元续期）' % frag['remaining_days']
+            return {
+                'ok': False, 'need_sms': False, 'need_official_page': True, 'mall_url': mall_url,
+                'msg': '当前账号为非会员，无法纯积分 0 元兑换「会员专享」档位%s；也可前往官方商城查看「1元起兑」' % hint,
+            }
+
+        # 4. 兑换前强制探测 need_sms：若官方要求阿里云滑块+短信验证，严禁绕过，直接引导官网
+        sms = self.check_exchange_need_sms()
+        if not sms.get('ok') or sms.get('need_sms') is not False:
+            return {
+                'ok': False,
+                'need_sms': True,
+                'need_official_page': True,
+                'mall_url': mall_url,
+                'msg': 'WPS 官方触发了资产安全核验（需完成阿里云智能滑块与手机短信验证码），本助手不绕过任何安全验证，请点击下方按钮前往 WPS 官方商城完成兑换',
+            }
+
+        # 5. 单次调用官方 integral_waterfall.exchange
+        body = {
+            'component_uniq_number': wf_cu,
+            'component_type': 30,
+            'component_action': 'integral_waterfall.exchange',
+            'integral_waterfall': {
+                'goods_id': gid,
+                'num': 1,
+                'channel': ep.get('channel') or 'pc_welfare',
+                'source': ep.get('source') or 'pc_store',
+                'integral_source': ep.get('integral_source') or 'store',
+                'extra': {},
+            },
+        }
+        st, d = self._component_action(body, referer=mall_url)
+        err = _extract_error_msg(d, '')
+        if st in (401, 403) or _is_auth_error_text(err):
+            return {
+                'ok': False, 'auth_failed': True, 'need_sms': False, 'need_official_page': False,
+                'mall_url': mall_url, 'msg': '登录态已失效，请重新扫码后再兑换',
+            }
+        if _is_risk_error_text(err):
+            return {
+                'ok': False, 'need_sms': True, 'need_official_page': True, 'mall_url': mall_url,
+                'msg': '触发官方安全风控校验（%s），请前往 WPS 官方商城完成兑换' % err,
+            }
+
+        iw_resp = (d.get('data') or {}).get('integral_waterfall') or {}
+        iw_status = iw_resp.get('status')
+        iw_pay = iw_resp.get('iw_pay_extra') or {}
+        if d.get('result') == 'ok' and iw_status == 0:
+            if isinstance(iw_pay, dict) and iw_pay.get('bus_id'):
+                return {
+                    'ok': False, 'need_sms': False, 'need_official_page': True, 'mall_url': mall_url,
+                    'msg': '该商品需调起官方收银台支付，请前往 WPS 官方商城完成操作',
+                }
+            # 兑换成功：刷新最新积分、月底过期积分与会员到期日
+            after_mall = self.get_points_mall_info()
+            after_vip = self.get_vip_status()
+            new_int = after_mall.get('user_integral')
+            if new_int is None and cur_integral is not None:
+                new_int = max(0, cur_integral - target['cost_rice'])
+            return {
+                'ok': True,
+                'need_sms': False,
+                'need_official_page': False,
+                'mall_url': mall_url,
+                'goods_id': gid,
+                'goods_name': target['name'],
+                'cost_rice': target['cost_rice'],
+                'integral': new_int,
+                'month_expire': after_mall.get('month_expire'),
+                'vip_status': after_vip if after_vip.get('ok') else None,
+                'msg': '兑换成功！已消耗 %d 积分兑换「%s」%s' % (
+                    target['cost_rice'],
+                    target['name'],
+                    ('，会员有效期至 %s' % after_vip['expire_date']) if after_vip.get('expire_date') else '，请刷新查看会员时长',
+                ),
+            }
+
+        reason = str(iw_resp.get('reason') or err or '兑换未成功').strip()
+        need_sms_err = any(k in reason.lower() for k in ('sms', '短信', '验证', 'captcha', '滑块', '风控'))
+        return {
+            'ok': False,
+            'need_sms': need_sms_err,
+            'need_official_page': True,
+            'mall_url': mall_url,
+            'msg': '兑换未完成：%s%s' % (reason, '（建议前往 WPS 官方商城操作）' if need_sms_err else ''),
         }
 
     # ------------------------------------------------------------ 基础签到 ---
@@ -1009,6 +1662,83 @@ class WpsClient:
 
         return stats
 
+    def claim_pending_task_rewards(
+        self,
+        tasks: List[Dict[str, Any]],
+        task_cu: Optional[Dict[str, Any]] = None,
+        *,
+        prefix: str = '二次复检',
+    ) -> Dict[str, Any]:
+        """任务完成后补领所有延迟变为 task_status == 1（待领奖）的奖励。"""
+        cu = task_cu or copy.deepcopy(CU)
+        out = {'rewarded': 0, 'failed': 0, 'auth_failed': False, 'risk_blocked': False}
+        first = True
+        for t in tasks or []:
+            if not isinstance(t, dict) or t.get('task_status') != 1:
+                continue
+            tid = t.get('task_id')
+            title = str(t.get('title') or ('任务#%s' % tid)).strip()
+            if not first:
+                self._jitter_sleep(1.0, 2.0)
+            first = False
+            rew_ok, rew_err = self._do_task_reward(tid, cu)
+            if rew_ok:
+                out['rewarded'] += 1
+                self._log('%s：任务 [%s] 补领奖励成功' % (prefix, title))
+            else:
+                out['failed'] += 1
+                self._log('%s：任务 [%s] 补领失败：%s' % (prefix, title, rew_err))
+                if _is_auth_error_text(rew_err):
+                    out['auth_failed'] = True
+                    break
+                if _is_risk_error_text(rew_err):
+                    out['risk_blocked'] = True
+                    break
+        return out
+
+    def run_pc_extra_tasks(self, seen_task_ids: Optional[set] = None) -> Dict[str, Any]:
+        """拉取 PC 版任务中心，补做 H5 页未包含的安全免费任务（如体验 AI/图片转文字等）。"""
+        seen = set(seen_task_ids or ())
+        out: Dict[str, Any] = {
+            'completed': 0,
+            'rewarded': 0,
+            'skipped': 0,
+            'failed': 0,
+            'candidates': 0,
+            'auth_failed': False,
+            'risk_blocked': False,
+        }
+        try:
+            pc_page = self.page_info(page_number=PAGE_PC, filter_params={})
+        except WpsAuthError as e:
+            out['auth_failed'] = True
+            self._log('PC 任务中心认证失效：%s' % e)
+            return out
+        except WpsRiskError as e:
+            out['risk_blocked'] = True
+            self._log('PC 任务中心触发风控：%s' % e)
+            return out
+        except WpsError as e:
+            self._log('PC 任务中心补充探测跳过（已隔离）：%s' % e)
+            return out
+
+        pc_tasks = [
+            t for t in (pc_page.get('tasks') or [])
+            if isinstance(t, dict) and t.get('task_id') not in seen
+        ]
+        out['candidates'] = len(pc_tasks)
+        if not pc_tasks:
+            return out
+
+        pc_cu = pc_page.get('task_cu') or {}
+        if not pc_cu.get('component_number') or not pc_cu.get('component_node_id'):
+            return out
+
+        self._log('PC 任务中心·发现 %d 项独有任务，开始安全筛选执行' % len(pc_tasks))
+        stats = self.run_tasks(pc_tasks, task_cu=pc_cu)
+        out.update(stats)
+        return out
+
     # ------------------------------------------------------------ 免费抽奖 ---
 
     def lottery(
@@ -1117,31 +1847,16 @@ class WpsClient:
         candidates: List[Dict[str, Any]] = []
         seen = set()
 
-        for payload in TIANCE_BENEFIT_CHANNELS:
-            try:
-                st, d = self._json(
-                    'POST',
-                    TIANCE_MARKET_URL,
-                    body=payload,
-                    origin='https://vip.wps.cn',
-                    referer='https://vip.wps.cn/',
-                )
-                if st != 200 or d.get('result') not in ('ok', None):
-                    continue
-                raw_links: List[Dict[str, str]] = []
-                self._collect_portal_candidates(d.get('data'), raw_links)
-                for item in raw_links:
-                    portal = self._parse_portal_link(item['link'])
-                    if not portal:
-                        continue
-                    key = (portal['activity_number'], portal['page_number'])
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    portal['title'] = item.get('title') or ''
-                    candidates.append(portal)
-            except WpsError:
+        for item in self._fetch_tiance_raw_links():
+            portal = self._parse_portal_link(item['link'])
+            if not portal:
                 continue
+            key = (portal['activity_number'], portal['page_number'])
+            if key in seen:
+                continue
+            seen.add(key)
+            portal['title'] = item.get('title') or ''
+            candidates.append(portal)
 
         # 按精确 position -> position 含 fuli -> 标题含福利排序
         def _rank(p: Dict[str, Any]) -> int:
@@ -1187,8 +1902,9 @@ class WpsClient:
         """天天领福利 · 7 天碎片打卡领会员 + 满 7 天领奖。"""
         res: Dict[str, Any] = {
             'found': False, 'ok': True, 'signed_now': False, 'received_7th': False,
-            'signed_days': 0, 'rewards': [], 'auth_failed': False, 'risk_blocked': False,
-            'msg': '',
+            'signed_days': 0, 'target_days': 7, 'remaining_days': 7,
+            'reward_name': '免费临时会员', 'rewards': [],
+            'auth_failed': False, 'risk_blocked': False, 'msg': '',
         }
         target_item = None
         for item in page_data.get('data') or []:
@@ -1204,18 +1920,29 @@ class WpsClient:
 
         res['found'] = True
         fc = target_item.get('fragment_collect') or {}
-        records = fc.get('sign_records') or []
+        records = [r for r in (fc.get('sign_records') or []) if isinstance(r, dict)]
+        target_days = len(records) if 3 <= len(records) <= 14 else 7
         sign_date = self._resolve_fragment_sign_date(target_item, records)
         today_rec = next(
-            (r for r in records if isinstance(r, dict) and r.get('sign_date') == sign_date),
+            (r for r in records if r.get('sign_date') == sign_date),
             {},
         )
         signed_days = sum(
-            1 for r in records if isinstance(r, dict) and r.get('sign_status') == 'signed'
+            1 for r in records if r.get('sign_status') == 'signed'
         )
         series_id = str(fc.get('sign_series_id') or '')
         is_signed = (today_rec.get('sign_status') == 'signed')
         res['signed_days'] = signed_days
+        res['target_days'] = target_days
+        res['remaining_days'] = max(0, target_days - signed_days)
+        for r in records:
+            cand = str(r.get('reward_title') or r.get('reward_name') or '').strip()
+            if cand and (r.get('has_big_prize') or '会员' in cand):
+                res['reward_name'] = cand
+                if '会员' in cand:
+                    break
+        if '会员' not in str(res.get('reward_name') or ''):
+            res['reward_name'] = '免费临时会员'
 
         cu = {
             'activity_number': portal['activity_number'],
@@ -1268,10 +1995,11 @@ class WpsClient:
                 fc_resp = (d.get('data') or {}).get('fragment_collect') or {}
                 if fc_resp.get('sign_series_id'):
                     series_id = str(fc_resp['sign_series_id'])
-                signed_days = min(7, signed_days + 1)
+                signed_days = min(target_days, signed_days + 1)
                 res['signed_days'] = signed_days
-                res['msg'] = '打卡成功（%d/7）' % signed_days
-                self._log('天天领福利·打卡免费领会员：打卡成功（累计 %d/7 天）' % signed_days)
+                res['remaining_days'] = max(0, target_days - signed_days)
+                res['msg'] = '打卡成功（%d/%d）' % (signed_days, target_days)
+                self._log('天天领福利·打卡免费领会员：打卡成功（累计 %d/%d 天）' % (signed_days, target_days))
             else:
                 res['ok'] = False
                 res['msg'] = err or '打卡失败'
@@ -1481,43 +2209,198 @@ class WpsClient:
         res['msg'] = '抽奖 %d 次' % lot['draws']
         return res
 
-    def run_daily_benefits(self) -> Dict[str, Any]:
-        """执行「天天领福利」完整流程（3 子模块独立隔离容错）。"""
+    def _run_benefit_privilege_select(
+        self,
+        portal: Dict[str, Any],
+        page_data: Dict[str, Any],
+        referer: str,
+    ) -> Dict[str, Any]:
+        """天天领福利 · 10:00 后顺手免费权益（1 小时超级会员 / 1 积分，零消耗、不抢购）。"""
+        res: Dict[str, Any] = {
+            'found': False, 'ok': True, 'received': False, 'already_received': False,
+            'rewards': [], 'auth_failed': False, 'risk_blocked': False, 'msg': '',
+        }
+        target_item = None
+        for item in page_data.get('data') or []:
+            if not isinstance(item, dict):
+                continue
+            ps = item.get('privilege_select')
+            if isinstance(ps, dict) and (ps.get('privilege_select_details') or item.get('type') == 31):
+                target_item = item
+                break
+        if target_item is None:
+            res['msg'] = '页面未包含限时免费权益模块'
+            return res
+
+        res['found'] = True
+        if target_item.get('risk_block'):
+            res['risk_blocked'] = True
+            res['msg'] = '触发风控，已跳过'
+            self._log('天天领福利·限时免费权益：检测到风控标记，已跳过')
+            return res
+
+        ps = target_item.get('privilege_select') or {}
+        details = [x for x in (ps.get('privilege_select_details') or []) if isinstance(x, dict)]
+        if any(x.get('has_select') for x in details):
+            res['already_received'] = True
+            res['msg'] = '今日已领取限时权益'
+            self._log('天天领福利·限时免费权益：今日已领取')
+            return res
+        if ps.get('select_reach_limit'):
+            res['already_received'] = True
+            res['msg'] = '今日领取次数已达上限'
+            self._log('天天领福利·限时免费权益：今日领取次数已达上限')
+            return res
+
+        # 仅保留零消耗 WPS 原生免费权益（跳过 coupon 满减优惠券等营销项）
+        safe_items = []
+        for x in details:
+            ptype = str(x.get('privilege_type') or '').strip().lower()
+            title = str(x.get('title') or '').strip()
+            if ptype != 'rubik_reward':
+                continue
+            if any(k in title for k in ('优惠券', '满减', '折扣', '抵扣', '立减')):
+                continue
+            if x.get('privilege_id') is None or x.get('group_id') is None:
+                continue
+            safe_items.append(x)
+
+        if not safe_items:
+            res['msg'] = '当前无 WPS 原生免费权益项'
+            return res
+
+        # 优先尝试超级会员时长，其次积分
+        safe_items.sort(key=lambda x: 0 if '会员' in str(x.get('title') or '') else 1)
+
+        now_hour = datetime.datetime.now().hour
+        min_refresh_hour = min(
+            (_safe_int(x.get('daily_stock_refresh_hour'), 10) or 10) for x in safe_items
+        )
+        in_stock = [x for x in safe_items if x.get('has_stock') is True]
+        if not in_stock:
+            if now_hour < min_refresh_hour:
+                res['msg'] = '尚未到 %02d:00 每日放量时间，已跳过' % min_refresh_hour
+            else:
+                res['msg'] = '今日限量免费权益已抢光'
+            self._log('天天领福利·限时免费权益：%s' % res['msg'])
+            return res
+
+        chosen = in_stock[0]
+        title = str(chosen.get('title') or '限时免费权益').strip()
+        cu = {
+            'activity_number': portal['activity_number'],
+            'page_number': portal['page_number'],
+            'component_number': target_item.get('number') or '',
+            'component_node_id': target_item.get('component_node_id') or '',
+            'filter_params': portal.get('filter_params') or {},
+        }
+        body = {
+            'component_uniq_number': cu,
+            'component_type': 31,
+            'component_action': 'privilege_select.exec',
+            'privilege_select': {
+                'group_id': chosen['group_id'],
+                'privilege_id': chosen['privilege_id'],
+            },
+        }
+        st, d = self._component_action(body, referer=referer)
+        err = _extract_error_msg(d, '')
+        if st in (401, 403) or _is_auth_error_text(err):
+            res['ok'] = False
+            res['auth_failed'] = True
+            res['msg'] = '认证失效'
+            self._log('天天领福利·限时免费权益认证失效')
+            return res
+        if _is_risk_error_text(err):
+            res['ok'] = False
+            res['risk_blocked'] = True
+            res['msg'] = '触发风控'
+            self._log('天天领福利·限时免费权益触发风控（%s），已停止' % err)
+            return res
+
+        ps_resp = (d.get('data') or {}).get('privilege_select') or {}
+        if d.get('result') == 'ok' and ps_resp.get('success'):
+            res['received'] = True
+            res['msg'] = '已领「%s」' % title
+            res['rewards'].append({
+                'name': title,
+                'type': 'vip' if '会员' in title else 'integral',
+                'count': 1,
+                'source': 'daily_benefits',
+            })
+            self._log('天天领福利·限时免费权益领取成功：%s' % title)
+        else:
+            res['msg'] = err or '本次未领到（可能已被领完或暂不满足条件）'
+            self._log('天天领福利·限时免费权益 [%s] 提示：%s' % (title, res['msg']))
+        return res
+
+    @staticmethod
+    def _page_has_component(page_data: Dict[str, Any], kind: str) -> bool:
+        for item in page_data.get('data') or []:
+            if not isinstance(item, dict):
+                continue
+            if kind == 'fragment_collect':
+                fc = item.get('fragment_collect')
+                if isinstance(fc, dict) and (item.get('type') == 42 or fc.get('sign_records')):
+                    return True
+            elif kind == 'divide_prize':
+                dp = item.get('divide_prize')
+                if isinstance(dp, dict) and (dp.get('divide_prize_details') or []):
+                    return True
+            elif kind == 'lottery_v2':
+                lv = item.get('lottery_v2')
+                if isinstance(lv, dict):
+                    for s in (lv.get('lottery_list') or []):
+                        if isinstance(s, dict) and s.get('session_status') == 'IN_PROGRESS' and _is_free_lottery_session(s):
+                            return True
+            elif kind == 'privilege_select':
+                ps = item.get('privilege_select')
+                if isinstance(ps, dict) and (ps.get('privilege_select_details') or item.get('type') == 31):
+                    return True
+        return False
+
+    def run_daily_benefits(
+        self,
+        *,
+        run_core: bool = True,
+        enable_privilege_select: bool = False,
+    ) -> Dict[str, Any]:
+        """执行「天天领福利」完整流程（跨页组件聚合 + 各子模块独立隔离容错）。"""
         summary: Dict[str, Any] = {
             'ok': True,
             'skipped': False,
             'auth_failed': False,
             'risk_blocked': False,
             'portal': '',
+            'portals': [],
             'rewards': [],
             'fragment': {},
             'divide_prize': {},
             'lottery': {},
+            'privilege_select': {},
             'msg': '',
         }
         portals = self.discover_daily_benefits_portal()
-        selected_portal = None
-        page_data = None
-        last_err = ''
+        slots: Dict[str, Optional[Tuple[Dict[str, Any], Dict[str, Any]]]] = {
+            'fragment_collect': None,
+            'divide_prize': None,
+            'lottery_v2': None,
+            'privilege_select': None,
+        }
+        needed_kinds = []
+        if run_core:
+            needed_kinds.extend(['fragment_collect', 'divide_prize', 'lottery_v2'])
+        if enable_privilege_select:
+            needed_kinds.append('privilege_select')
 
-        for portal in portals:
+        last_err = ''
+        for portal in portals[:3]:
             try:
                 data = self.fetch_rubik_page(
                     portal['activity_number'],
                     portal['page_number'],
                     portal.get('filter_params'),
                 )
-                # 确认页面至少包含一个目标福利组件
-                items = data.get('data') or []
-                has_benefit = any(
-                    isinstance(it, dict)
-                    and (it.get('fragment_collect') or it.get('divide_prize') or it.get('lottery_v2'))
-                    for it in items
-                )
-                if has_benefit:
-                    selected_portal = portal
-                    page_data = data
-                    break
             except WpsAuthError as e:
                 summary['ok'] = False
                 summary['auth_failed'] = True
@@ -1534,39 +2417,53 @@ class WpsClient:
                 last_err = str(e)
                 continue
 
-        if selected_portal is None or page_data is None:
+            matched_any = False
+            for kind in needed_kinds:
+                if slots[kind] is None and self._page_has_component(data, kind):
+                    slots[kind] = (portal, data)
+                    matched_any = True
+            if matched_any:
+                pid_str = '%s/%s' % (portal['activity_number'], portal['page_number'])
+                if pid_str not in summary['portals']:
+                    summary['portals'].append(pid_str)
+            if all(slots[k] is not None for k in needed_kinds):
+                break
+
+        if not summary['portals']:
             summary['skipped'] = True
             summary['msg'] = '未找到可用福利入口%s' % (('（%s）' % last_err) if last_err else '')
             self._log('天天领福利·%s，已跳过' % summary['msg'])
             return summary
 
-        summary['portal'] = '%s/%s' % (
-            selected_portal['activity_number'],
-            selected_portal['page_number'],
-        )
-        referer = '%s/rubik2/portal/%s' % (BASE_ACT, summary['portal'])
-        self._log('天天领福利·已命中入口 %s' % summary['portal'])
+        summary['portal'] = summary['portals'][0]
+        self._log('天天领福利·已聚合入口 %s' % ' + '.join(summary['portals']))
+
+        def _referer_for(p: Dict[str, Any]) -> str:
+            return '%s/rubik2/portal/%s/%s' % (BASE_ACT, p['activity_number'], p['page_number'])
 
         # 子模块 1：7 天打卡免费领会员
-        try:
-            frag = self._run_benefit_fragment_collect(selected_portal, page_data, referer)
-            summary['fragment'] = frag
-            summary['rewards'].extend(frag.get('rewards') or [])
-            if frag.get('auth_failed'):
-                summary['auth_failed'] = True
-                summary['ok'] = False
-                return summary
-            if frag.get('risk_blocked'):
-                summary['risk_blocked'] = True
-        except WpsError as e:
-            summary['fragment'] = {'ok': False, 'msg': str(e)}
-            self._log('天天领福利·打卡异常（已隔离）：%s' % e)
+        if run_core and slots['fragment_collect'] is not None:
+            p_fc, d_fc = slots['fragment_collect']
+            try:
+                frag = self._run_benefit_fragment_collect(p_fc, d_fc, _referer_for(p_fc))
+                summary['fragment'] = frag
+                summary['rewards'].extend(frag.get('rewards') or [])
+                if frag.get('auth_failed'):
+                    summary['auth_failed'] = True
+                    summary['ok'] = False
+                    return summary
+                if frag.get('risk_blocked'):
+                    summary['risk_blocked'] = True
+            except WpsError as e:
+                summary['fragment'] = {'ok': False, 'msg': str(e)}
+                self._log('天天领福利·打卡异常（已隔离）：%s' % e)
 
         # 子模块 2：会员免费试用瓜分报名
-        if not summary['risk_blocked']:
+        if run_core and not summary['risk_blocked'] and slots['divide_prize'] is not None:
+            p_dp, d_dp = slots['divide_prize']
             try:
                 self._jitter_sleep(1.0, 2.0)
-                dp = self._run_benefit_divide_prize(selected_portal, page_data, referer)
+                dp = self._run_benefit_divide_prize(p_dp, d_dp, _referer_for(p_dp))
                 summary['divide_prize'] = dp
                 if dp.get('auth_failed'):
                     summary['auth_failed'] = True
@@ -1579,17 +2476,18 @@ class WpsClient:
                 self._log('天天领福利·瓜分报名异常（已隔离）：%s' % e)
 
         # 子模块 3：天天免费抽奖（若刚打卡则刷新一次页面获取新增次数）
-        if not summary['risk_blocked']:
+        if run_core and not summary['risk_blocked'] and slots['lottery_v2'] is not None:
+            p_lt, d_lt = slots['lottery_v2']
             try:
-                lot_page = page_data
+                lot_page = d_lt
                 if (summary.get('fragment') or {}).get('signed_now'):
                     self._jitter_sleep(1.0, 2.0)
                     lot_page = self.fetch_rubik_page(
-                        selected_portal['activity_number'],
-                        selected_portal['page_number'],
-                        selected_portal.get('filter_params'),
+                        p_lt['activity_number'],
+                        p_lt['page_number'],
+                        p_lt.get('filter_params'),
                     )
-                lot = self._run_benefit_lottery(selected_portal, lot_page, referer)
+                lot = self._run_benefit_lottery(p_lt, lot_page, _referer_for(p_lt))
                 summary['lottery'] = lot
                 summary['rewards'].extend(lot.get('prizes') or [])
                 if lot.get('auth_failed'):
@@ -1602,6 +2500,24 @@ class WpsClient:
                 summary['lottery'] = {'ok': False, 'msg': str(e)}
                 self._log('天天领福利·抽奖异常（已隔离）：%s' % e)
 
+        # 子模块 4（可选、默认关闭）：10:00 后顺手领取免费限时权益
+        if enable_privilege_select and not summary['risk_blocked'] and slots['privilege_select'] is not None:
+            p_ps, d_ps = slots['privilege_select']
+            try:
+                self._jitter_sleep(0.8, 1.6)
+                ps_out = self._run_benefit_privilege_select(p_ps, d_ps, _referer_for(p_ps))
+                summary['privilege_select'] = ps_out
+                summary['rewards'].extend(ps_out.get('rewards') or [])
+                if ps_out.get('auth_failed'):
+                    summary['auth_failed'] = True
+                    summary['ok'] = False
+                    return summary
+                if ps_out.get('risk_blocked'):
+                    summary['risk_blocked'] = True
+            except WpsError as e:
+                summary['privilege_select'] = {'ok': False, 'msg': str(e)}
+                self._log('天天领福利·限时权益异常（已隔离）：%s' % e)
+
         summary['rewards'] = _merge_rewards(summary['rewards'])
         parts = []
         if (summary.get('fragment') or {}).get('found'):
@@ -1612,6 +2528,8 @@ class WpsClient:
             parts.append('试用报名%d项' % summary['divide_prize']['joined'])
         if (summary.get('lottery') or {}).get('draws'):
             parts.append('福利抽奖%d次' % summary['lottery']['draws'])
+        if (summary.get('privilege_select') or {}).get('received'):
+            parts.append(str(summary['privilege_select'].get('msg') or '已领限时权益'))
         summary['msg'] = '，'.join(parts) if parts else '今日已处理'
         return summary
 
@@ -1637,8 +2555,32 @@ class WpsClient:
             pass
         return None
 
+    def _lingxi_probe_growth_plan(self, base: str) -> Optional[Tuple[Dict[str, Any], str]]:
+        """兼容 WPS 灵犀新版 growth_plan 灰度账号，只读查询每日登录领智点状态。"""
+        for scope in ('lingxi_client', 'wps_lingxi'):
+            try:
+                st, d = self._json(
+                    'GET',
+                    base + '/api/public/v1/growth_plan',
+                    params={'include': 'login_reward', 'entry_scope': scope},
+                    origin=base,
+                    referer=base + '/',
+                )
+            except WpsError:
+                continue
+            if st != 200 or d.get('result') != 'ok':
+                continue
+            data = d.get('data') if isinstance(d.get('data'), dict) else {}
+            login_rewards = data.get('login_reward')
+            if not isinstance(login_rewards, list):
+                continue
+            for item in login_rewards:
+                if isinstance(item, dict) and item.get('task_key') == 'daily_check_in':
+                    return item, scope
+        return None
+
     def run_lingxi_checkin(self) -> Dict[str, Any]:
-        """WPS 灵犀每日签到领智点（活动下线/无任务/404 时静默跳过不报故障）。"""
+        """WPS 灵犀每日签到领智点（兼容旧版 tasks 与新版 growth_plan，不可用时静默跳过）。"""
         res: Dict[str, Any] = {
             'ok': True,
             'skipped': False,
@@ -1680,7 +2622,31 @@ class WpsClient:
                 tasks_payload = d
                 break
 
-        if chosen_base is None or tasks_payload is None:
+        checkin_task = None
+        entry_scope = ''
+        if chosen_base is not None and tasks_payload is not None:
+            raw_tasks = tasks_payload.get('tasks')
+            if raw_tasks is None and isinstance(tasks_payload.get('data'), dict):
+                raw_tasks = tasks_payload['data'].get('tasks')
+            if raw_tasks is None and isinstance(tasks_payload.get('data'), list):
+                raw_tasks = tasks_payload['data']
+            raw_tasks = raw_tasks if isinstance(raw_tasks, list) else []
+            for t in raw_tasks:
+                if isinstance(t, dict) and t.get('task_key') == 'daily_check_in':
+                    checkin_task = t
+                    break
+
+        # 若旧版 tasks 未命中 daily_check_in，回退探测新版 growth_plan 每日登录奖励
+        if checkin_task is None:
+            probe_bases = [chosen_base] if chosen_base else list(LINGXI_BASES)
+            for base in probe_bases:
+                gp = self._lingxi_probe_growth_plan(base)
+                if gp is not None:
+                    checkin_task, entry_scope = gp
+                    chosen_base = base
+                    break
+
+        if chosen_base is None:
             res['skipped'] = True
             if unauth_seen:
                 res['msg'] = '灵犀未授权或会话不可用，已跳过'
@@ -1688,20 +2654,6 @@ class WpsClient:
                 res['msg'] = '灵犀任务接口暂不可用，已静默跳过'
             self._log('WPS 灵犀·%s' % res['msg'])
             return res
-
-        # 兼容 tasks 在根或 data.tasks 下
-        raw_tasks = tasks_payload.get('tasks')
-        if raw_tasks is None and isinstance(tasks_payload.get('data'), dict):
-            raw_tasks = tasks_payload['data'].get('tasks')
-        if raw_tasks is None and isinstance(tasks_payload.get('data'), list):
-            raw_tasks = tasks_payload['data']
-        raw_tasks = raw_tasks if isinstance(raw_tasks, list) else []
-
-        checkin_task = None
-        for t in raw_tasks:
-            if isinstance(t, dict) and t.get('task_key') == 'daily_check_in':
-                checkin_task = t
-                break
 
         if checkin_task is None:
             res['skipped'] = True
@@ -1723,7 +2675,7 @@ class WpsClient:
                     continue
                 d_str = str(day_item.get('date') or '')
                 d_st = str(day_item.get('status') or '').lower()
-                if d_st == 'available':
+                if d_st in ('available', 'claimable'):
                     claim_date = d_str or today
                     break
                 if d_str == today and d_st in ('claimed', 'completed', 'done'):
@@ -1742,12 +2694,15 @@ class WpsClient:
             )
             return res
 
+        claim_params: Dict[str, Any] = {'date': claim_date}
+        if entry_scope == 'wps_lingxi':
+            claim_params['entry_scope'] = 'wps_lingxi'
         try:
             st_c, d_c = self._json(
                 'POST',
                 chosen_base + '/api/public/v1/tasks/daily_check_in/claim',
                 body={},
-                params={'date': claim_date},
+                params=claim_params,
                 origin=chosen_base,
                 referer=chosen_base + '/',
             )
@@ -1819,6 +2774,10 @@ class WpsClient:
                 'integral': None,
                 'before_integral': None,
                 'delta': None,
+                'month_expire': None,
+                'mall_url': POINTS_MALL_DEFAULT_URL,
+                'vip_status': None,
+                'received_7th_vip': False,
                 'days': 0,
                 'nickname': '',
                 'lingxi_credits': None,
@@ -1833,6 +2792,9 @@ class WpsClient:
         module_results: Dict[str, Any] = {}
         before_integral: Optional[int] = None
         after_integral: Optional[int] = None
+        month_expire: Optional[int] = None
+        mall_url = POINTS_MALL_DEFAULT_URL
+        vip_status: Optional[Dict[str, Any]] = None
         days = 0
         nickname = ''
         lingxi_credits: Optional[int] = None
@@ -1904,6 +2866,10 @@ class WpsClient:
 
             if not auth_failed and not (sign_res.get('sign_in') or {}).get('risk_blocked'):
                 tasks = page.get('tasks') or []
+                seen_tids = {
+                    t.get('task_id') for t in tasks if isinstance(t, dict) and t.get('task_id') is not None
+                }
+                t_out: Dict[str, Any] = {'completed': 0, 'rewarded': 0, 'skipped': 0, 'failed': 0}
                 if tasks:
                     self._sleep(1.0)
                     try:
@@ -1915,6 +2881,48 @@ class WpsClient:
                     except WpsError as e:
                         sign_res['tasks'] = {'error': str(e)}
                         self._log('日常任务异常（已隔离）：%s' % e)
+
+                # 补做 PC 版任务中心独有的安全免费任务（如体验 AI/图片转文字等）
+                if not auth_failed and not t_out.get('risk_blocked'):
+                    self._jitter_sleep(0.8, 1.5)
+                    pc_out = self.run_pc_extra_tasks(seen_tids)
+                    sign_res['pc_tasks'] = pc_out
+                    if pc_out.get('auth_failed'):
+                        auth_failed = True
+                        error_msgs.append('PC 任务中心执行期间登录态失效')
+                    else:
+                        t_out['completed'] = (t_out.get('completed') or 0) + (pc_out.get('completed') or 0)
+                        t_out['rewarded'] = (t_out.get('rewarded') or 0) + (pc_out.get('rewarded') or 0)
+                        if isinstance(sign_res.get('tasks'), dict):
+                            sign_res['tasks']['completed'] = t_out['completed']
+                            sign_res['tasks']['rewarded'] = t_out['rewarded']
+
+                # 二次复检待领奖励：刷新一次 H5 任务中心并补领所有延迟变为 task_status == 1 的奖励
+                if not auth_failed and not t_out.get('risk_blocked') and not (sign_res.get('pc_tasks') or {}).get('risk_blocked'):
+                    try:
+                        self._sleep(1.2)
+                        refreshed = self.page_info()
+                        page = refreshed
+                        if refreshed.get('integral') is not None:
+                            after_integral = refreshed['integral']
+                        recheck = self.claim_pending_task_rewards(
+                            refreshed.get('tasks') or [],
+                            task_cu=refreshed.get('task_cu'),
+                            prefix='任务后复检',
+                        )
+                        sign_res['recheck'] = recheck
+                        if recheck.get('auth_failed'):
+                            auth_failed = True
+                            error_msgs.append('任务补领期间登录态失效')
+                        elif recheck.get('rewarded'):
+                            t_out['rewarded'] = (t_out.get('rewarded') or 0) + recheck['rewarded']
+                            if isinstance(sign_res.get('tasks'), dict):
+                                sign_res['tasks']['rewarded'] = t_out['rewarded']
+                    except WpsAuthError as e:
+                        auth_failed = True
+                        error_msgs.append(str(e))
+                    except WpsError:
+                        pass
             module_results['sign_and_tasks'] = sign_res
         elif cfg['sign_and_tasks']:
             sign_res['skipped'] = True
@@ -1967,11 +2975,16 @@ class WpsClient:
             lot_res['skipped'] = True
             module_results['task_lottery'] = lot_res
 
-        # 4. 模块三：天天领福利（打卡领会员 + 试用瓜分 + 独立免费抽奖）
-        if cfg['daily_benefits'] and not auth_failed:
+        # 4. 模块三：天天领福利（跨页聚合：打卡领会员 + 试用瓜分 + 独立免费抽奖 + 可选限时免费权益）
+        want_benefits_core = bool(cfg['daily_benefits'])
+        want_priv_select = bool(cfg.get('daily_privilege_select'))
+        if (want_benefits_core or want_priv_select) and not auth_failed:
             self._jitter_sleep(1.0, 2.0)
             try:
-                db_out = self.run_daily_benefits()
+                db_out = self.run_daily_benefits(
+                    run_core=want_benefits_core,
+                    enable_privilege_select=want_priv_select,
+                )
                 module_results['daily_benefits'] = db_out
                 all_rewards.extend(db_out.get('rewards') or [])
                 if db_out.get('auth_failed'):
@@ -1981,7 +2994,7 @@ class WpsClient:
                 module_results['daily_benefits'] = {'ok': False, 'error': str(e)}
                 self._log('天天领福利异常（已隔离）：%s' % e)
         else:
-            module_results['daily_benefits'] = {'enabled': cfg['daily_benefits'], 'skipped': True}
+            module_results['daily_benefits'] = {'enabled': False, 'skipped': True}
 
         # 5. 模块四：WPS 灵犀每日签到领智点（严格隔离，下线/无任务静默跳过）
         if cfg['lingxi_checkin'] and not auth_failed:
@@ -1997,26 +3010,47 @@ class WpsClient:
         else:
             module_results['lingxi_checkin'] = {'enabled': cfg['lingxi_checkin'], 'skipped': True}
 
-        # 6. 最终资产与连续签到天数回读（仅在未认证失效且开启了任务中心模块时）
-        if need_task_center and not auth_failed and page is not None:
+        # 6. 最终资产、月底过期积分与连续签到天数回读（只读隔离，绝不阻断）
+        if not auth_failed:
+            if need_task_center and page is not None:
+                try:
+                    final = self.page_info()
+                    if final.get('integral') is not None:
+                        after_integral = final['integral']
+                    if final.get('nickname'):
+                        nickname = final['nickname']
+                    if final.get('days'):
+                        days = final['days']
+                    self._log('最终积分：%s' % after_integral)
+                except WpsError:
+                    pass
+                m_info = self.get_month_info()
+                if m_info.get('ok') and m_info.get('days'):
+                    days = m_info['days']
+                elif not days:
+                    st_info = self.get_user_stat()
+                    if st_info.get('ok') and st_info.get('days'):
+                        days = st_info['days']
+
             try:
-                final = self.page_info()
-                if final.get('integral') is not None:
-                    after_integral = final['integral']
-                if final.get('nickname'):
-                    nickname = final['nickname']
-                if final.get('days'):
-                    days = final['days']
-                self._log('最终积分：%s' % after_integral)
-            except WpsError:
+                mall = self.get_points_mall_info()
+                if mall.get('ok'):
+                    month_expire = mall.get('month_expire')
+                    if is_safe_wps_portal_url(mall.get('mall_url')):
+                        mall_url = mall['mall_url']
+                    if after_integral is None and mall.get('user_integral') is not None:
+                        after_integral = mall['user_integral']
+                    if month_expire and month_expire > 0:
+                        self._log('积分过期预警：本月底将过期 %d 积分，建议及时前往官方积分商城兑换 WPS 会员时长' % month_expire)
+            except Exception:
                 pass
-            m_info = self.get_month_info()
-            if m_info.get('ok') and m_info.get('days'):
-                days = m_info['days']
-            elif not days:
-                st_info = self.get_user_stat()
-                if st_info.get('ok') and st_info.get('days'):
-                    days = st_info['days']
+
+            try:
+                vs = self.get_vip_status()
+                if vs.get('ok'):
+                    vip_status = vs
+            except Exception:
+                pass
 
         # 7. 汇总三态、增量与人话摘要
         merged_rewards = _merge_rewards(all_rewards)
@@ -2050,6 +3084,9 @@ class WpsClient:
             rewards=merged_rewards,
         )
 
+        frag_mod = ((module_results.get('daily_benefits') or {}).get('fragment') or {})
+        received_7th_vip = bool(isinstance(frag_mod, dict) and frag_mod.get('received_7th'))
+
         return {
             'status': status,
             'ok': status == 'ok',
@@ -2058,6 +3095,10 @@ class WpsClient:
             'integral': after_integral,
             'before_integral': before_integral,
             'delta': delta,
+            'month_expire': month_expire,
+            'mall_url': mall_url,
+            'vip_status': vip_status,
+            'received_7th_vip': received_7th_vip,
             'days': days,
             'nickname': nickname,
             'lingxi_credits': lingxi_credits,

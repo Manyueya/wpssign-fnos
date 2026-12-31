@@ -303,11 +303,112 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   background:var(--ok-bg);padding:0 6px;border-radius:999px;
 }
 
-.acc-summary{
-  margin-top:9px;padding-top:9px;border-top:1px dashed var(--line);
-  font-size:12.5px;color:var(--txt-2);line-height:1.55;
+.vip-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;
+  background:var(--gold-bg);color:var(--gold);border:1px solid var(--gold-line);
+  cursor:pointer;line-height:1.4;transition:filter .15s,transform .08s;
 }
-.acc-summary.err{color:var(--bad)}
+.vip-pill:hover{filter:brightness(.96)}
+.vip-pill:active{transform:translateY(1px)}
+.vip-pill svg{width:12px;height:12px;flex-shrink:0}
+
+.frag-info{
+  display:inline-flex;align-items:baseline;gap:3px;color:var(--muted);
+}
+.frag-info b{color:var(--brand);font-weight:700;font-variant-numeric:tabular-nums}
+.frag-info.ready b{color:var(--ok)}
+
+.expire-strip{
+  margin-top:8px;padding:6px 10px;border-radius:9px;
+  background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn);
+  font-size:12px;font-weight:500;line-height:1.4;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  width:100%;text-align:left;cursor:pointer;transition:filter .15s;
+}
+.expire-strip:hover{filter:brightness(.97)}
+.expire-strip-l{display:flex;align-items:center;gap:6px;min-width:0}
+.expire-strip-l svg{width:14px;height:14px;flex-shrink:0}
+.expire-strip-cta{font-weight:700;white-space:nowrap;flex-shrink:0}
+
+/* ---------- 兑换 WPS 会员中心弹窗（精简紧凑版） ---------- */
+.vip-hero{
+  background:var(--card-sub);
+  border:1px solid var(--line);border-radius:12px;
+  padding:11px 13px;margin-bottom:10px;
+}
+.vip-hero-top{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  margin-bottom:5px;
+}
+.vip-hero-acc{font-size:12.5px;font-weight:600;color:var(--txt-2)}
+.vip-hero-pts-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.vip-hero-pts{font-size:22px;font-weight:800;color:var(--txt);font-variant-numeric:tabular-nums;line-height:1.2}
+.vip-hero-pts span{font-size:12px;font-weight:500;color:var(--muted);margin-left:4px}
+.vip-hero-expire{
+  margin-top:7px;padding:5px 9px;border-radius:8px;
+  background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn);
+  font-size:11.5px;font-weight:600;line-height:1.4;
+}
+.vip-countdown{
+  margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);
+}
+.vip-countdown-top{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:12px;color:var(--txt-2);margin-bottom:5px;
+}
+.vip-countdown-top b{color:var(--txt)}
+.vip-countdown-bar{height:5px;border-radius:999px;background:var(--ghost-bg);overflow:hidden}
+.vip-countdown-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--brand),#22c55e);transition:width .25s ease}
+
+.vip-tip-line{
+  padding:8px 11px;border-radius:10px;margin-bottom:10px;
+  background:var(--brand-soft);color:var(--txt-2);
+  font-size:12px;line-height:1.5;
+}
+.vip-tip-line b{color:var(--txt)}
+
+.vip-goods-sec{margin-bottom:10px}
+.vip-goods-hd{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-bottom:7px;
+}
+.vip-goods-title{font-size:12.5px;font-weight:700;color:var(--txt)}
+.vip-goods-list{display:flex;flex-direction:column;gap:6px}
+.vip-goods-item{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 11px;border:1px solid var(--line);border-radius:10px;background:var(--card-sub);
+}
+.vip-goods-item.can-buy{border-color:var(--gold-line);background:var(--card)}
+.vip-goods-info{min-width:0;flex:1}
+.vip-goods-name{font-size:13px;font-weight:600;color:var(--txt);line-height:1.3}
+.vip-goods-meta{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  font-size:11.5px;color:var(--muted);margin-top:2px;
+}
+.vip-goods-cost{font-weight:700;color:var(--gold)}
+.vip-goods-act{flex-shrink:0}
+.vip-goods-empty{
+  padding:16px 12px;text-align:center;font-size:12.5px;color:var(--muted);
+  border:1px dashed var(--line);border-radius:10px;
+}
+
+.vip-path-list{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--txt-2);line-height:1.5}
+.vip-path-item{display:flex;align-items:flex-start;gap:7px}
+.vip-path-badge{
+  flex-shrink:0;font-size:11px;font-weight:600;padding:1px 6px;border-radius:5px;
+  background:var(--ghost-bg);color:var(--txt-2);margin-top:1px;
+}
+.vip-note{
+  font-size:11.5px;color:var(--muted);line-height:1.5;margin-top:8px;
+}
+
+.acc-summary{
+  margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);
+  font-size:12px;color:var(--muted);line-height:1.5;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.acc-summary.err{color:var(--bad);white-space:normal}
 .acc-summary.dim{color:var(--muted)}
 
 .rewards{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
@@ -341,8 +442,8 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 /* ---------- 任务开关卡片 ---------- */
 .task-card{padding:4px 0}
 .task-row{
-  display:flex;align-items:center;justify-content:space-between;gap:14px;
-  padding:12px 16px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:10px 15px;border-bottom:1px solid var(--line);
 }
 .task-row:last-child{border-bottom:0}
 .task-info{min-width:0;flex:1}
@@ -377,21 +478,6 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .sw input:checked + .sw-track::after{transform:translateX(18px)}
 .sw input:disabled + .sw-track{opacity:.5;cursor:not-allowed}
 .sw-text{font-size:13.5px;font-weight:500;color:var(--txt)}
-
-/* ---------- 底部高级设置入口 ---------- */
-.settings-entry{
-  margin-top:16px;width:100%;text-align:left;
-  display:flex;align-items:center;justify-content:space-between;gap:12px;
-  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
-  padding:13px 16px;cursor:pointer;box-shadow:var(--shadow);
-  transition:border-color .15s,background .15s;
-}
-.settings-entry:hover{border-color:var(--line-strong);background:var(--card-sub)}
-.settings-entry-l{display:flex;align-items:center;gap:10px;min-width:0}
-.settings-entry-l svg{width:18px;height:18px;color:var(--muted);flex-shrink:0}
-.settings-entry-t{font-size:13.5px;font-weight:600;color:var(--txt)}
-.settings-entry-s{font-size:12px;color:var(--muted);margin-top:1px}
-.settings-entry-r{color:var(--muted);flex-shrink:0}
 
 .foot{
   margin-top:20px;text-align:center;font-size:11.5px;color:var(--muted);
@@ -448,9 +534,12 @@ textarea.input{min-height:92px;resize:vertical;font-family:ui-monospace,SFMono-R
   animation:slideIn .18s ease-out;
 }
 @keyframes slideIn{from{transform:translateX(28px);opacity:.6}to{transform:none;opacity:1}}
+.field-label .row-gap{min-width:0;max-width:100%}
+#notifyTargetMasked{max-width:100%;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:middle}
 .drawer-hd{
   display:flex;align-items:center;justify-content:space-between;
   padding:15px 18px;border-bottom:1px solid var(--line);flex-shrink:0;
+  background:var(--card);
 }
 .drawer-hd h2{font-size:16px;font-weight:700}
 .drawer-bd{padding:16px 18px 28px;overflow-y:auto;flex:1}
@@ -641,8 +730,8 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 @media (max-width:600px){
   .app{padding:14px 12px 40px}
   .topbar{gap:8px;margin-bottom:12px}
-  .brand-icon{width:36px;height:36px;border-radius:10px}
-  .brand-title{font-size:15px}
+  .brand-icon{width:34px;height:34px;border-radius:10px}
+  .brand-title{font-size:13.5px}
   .top-actions .btn{padding:7px 10px;font-size:12.5px}
   .btn-text-desktop{display:none}
   .alert-banner{flex-direction:column;align-items:stretch;gap:8px}
@@ -751,26 +840,26 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   <section aria-label="每日积分任务">
     <div class="sec-hd">
       <div class="sec-title">
-        <span>每日积分任务</span>
-        <span class="sec-count" id="taskEnabledCount">已开启 4/4</span>
+        <span>每日任务</span>
+        <span class="sec-count" id="taskEnabledCount">4/5</span>
       </div>
-      <span class="sec-hint">默认推荐全开，切换即自动保存</span>
+      <span class="sec-hint">自动保存 · 绝不自动扣积分</span>
     </div>
     <div class="card task-card" id="taskCard">
       <div class="task-row">
         <div class="task-info">
-          <div class="task-name">每日基础签到与日常任务 <span class="task-tag">推荐</span></div>
-          <div class="task-desc">本地加密直连签到，自动完成任务中心可领任务（自动跳过消费、邀请、开会员类）。</div>
+          <div class="task-name">每日签到与日常任务</div>
+          <div class="task-desc">自动签到、完成 H5+PC 免费任务并补领奖励</div>
         </div>
-        <label class="sw" aria-label="每日基础签到与日常任务">
+        <label class="sw" aria-label="每日签到与日常任务">
           <input type="checkbox" data-task-key="sign_and_tasks" checked>
           <span class="sw-track"></span>
         </label>
       </div>
       <div class="task-row">
         <div class="task-info">
-          <div class="task-name">任务中心免费抽奖 <span class="task-tag">推荐</span></div>
-          <div class="task-desc">完成任务后自动用完免费抽奖次数，绝不消耗个人积分。</div>
+          <div class="task-name">任务中心免费抽奖</div>
+          <div class="task-desc">自动用完免费抽奖次数，不消耗积分</div>
         </div>
         <label class="sw" aria-label="任务中心免费抽奖">
           <input type="checkbox" data-task-key="task_lottery" checked>
@@ -779,8 +868,8 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       </div>
       <div class="task-row">
         <div class="task-info">
-          <div class="task-name">天天领福利 <span class="task-tag ok">福利扩展</span></div>
-          <div class="task-desc">自动参与 7 天碎片打卡、会员试用瓜分报名及独立免费转盘。</div>
+          <div class="task-name">天天领福利</div>
+          <div class="task-desc">7 天打卡领临时会员、试用瓜分与免费转盘</div>
         </div>
         <label class="sw" aria-label="天天领福利">
           <input type="checkbox" data-task-key="daily_benefits" checked>
@@ -789,42 +878,33 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       </div>
       <div class="task-row">
         <div class="task-info">
-          <div class="task-name">WPS 灵犀每日签到 <span class="task-tag muted">AI 智点</span></div>
-          <div class="task-desc">领取 WPS 灵犀每日 AI 智点；活动暂不可用时自动静默跳过。</div>
+          <div class="task-name">WPS 灵犀签到</div>
+          <div class="task-desc">领取每日 AI 智点，活动不可用时静默跳过</div>
         </div>
-        <label class="sw" aria-label="WPS 灵犀每日签到">
+        <label class="sw" aria-label="WPS 灵犀签到">
           <input type="checkbox" data-task-key="lingxi_checkin" checked>
+          <span class="sw-track"></span>
+        </label>
+      </div>
+      <div class="task-row">
+        <div class="task-info">
+          <div class="task-name">10:00 限时免费权益 <span class="task-tag muted">可选</span></div>
+          <div class="task-desc">10:00 后随签到顺手领 1 小时会员或 1 积分（限量不抢购）</div>
+        </div>
+        <label class="sw" aria-label="10:00 限时免费权益">
+          <input type="checkbox" data-task-key="daily_privilege_select">
           <span class="sw-track"></span>
         </label>
       </div>
     </div>
   </section>
 
-  <!-- 底部折叠入口：更多与高级设置 -->
-  <button class="settings-entry" id="btnBottomSettings" type="button">
-    <div class="settings-entry-l">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
-        <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
-        <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
-        <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
-      </svg>
-      <div>
-        <div class="settings-entry-t">更多与高级设置</div>
-        <div class="settings-entry-s" id="settingsSummary">定时签到 · 多通道消息推送 · 失败重试 · 手动导入 · 运行日志</div>
-      </div>
-    </div>
-    <span class="settings-entry-r">›</span>
-  </button>
-
   <footer class="foot">
-    <span>本地加密直连官方 · 凭据仅存本机(0600)</span>
+    <span id="footVer">v1.2.5</span>
     <span>·</span>
-    <span id="footVer">v1.2.4</span>
-    <span>·</span>
-    <button class="foot-link" id="btnFootFeedback" type="button" title="点击复制反馈邮箱">问题反馈：<span id="footEmail">1182248344@qq.com</span></button>
+    <button class="foot-link" id="btnFootFeedback" type="button" title="点击复制反馈邮箱">反馈：<span id="footEmail">1182248344@qq.com</span></button>
     <span id="footRepoSep" hidden>·</span>
-    <a id="footRepoLink" href="#" target="_blank" rel="noopener noreferrer" hidden>GitHub 仓库</a>
+    <a id="footRepoLink" href="#" target="_blank" rel="noopener noreferrer" hidden>GitHub</a>
   </footer>
 </div>
 
@@ -997,7 +1077,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <div class="row-between" style="padding:8px 2px 0">
           <div style="font-size:12.5px;color:var(--muted)">
             <b style="color:var(--txt)" id="aboutAppName">WPS 签到助手（第三方）</b>
-            <span id="aboutVer" style="margin-left:6px">v1.2.4</span>
+            <span id="aboutVer" style="margin-left:6px">v1.2.5</span>
           </div>
           <div class="row-gap">
             <a class="btn xs ghost" id="btnAboutRepo" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none" hidden>GitHub</a>
@@ -1142,6 +1222,76 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   </div>
 </div>
 
+<!-- ==================== WPS 会员兑换中心弹窗（精简紧凑版） ==================== -->
+<div class="modal-mask" id="vipGuideModal" hidden>
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="vipGuideTitle">
+    <div class="modal-hd">
+      <h3 id="vipGuideTitle">积分兑换 WPS 会员</h3>
+      <button class="icon-btn" id="btnCloseVipGuide" type="button" aria-label="关闭窗口">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-bd">
+      <div class="field" id="vipAccSelectField" hidden>
+        <select class="input" id="vipGuideAccSelect" aria-label="选择账号"></select>
+      </div>
+
+      <div class="vip-hero">
+        <div class="vip-hero-top">
+          <span class="vip-hero-acc" id="vipGuideAccLabel">积分资产</span>
+          <span class="badge muted" id="vipStatusBadge">同步中…</span>
+        </div>
+        <div class="vip-hero-pts-row">
+          <div class="vip-hero-pts" id="vipGuidePoints">—<span>积分</span></div>
+          <span class="badge muted" id="vipSmsBadge" hidden></span>
+        </div>
+        <div class="vip-hero-expire" id="vipGuideExpire" hidden></div>
+        <div class="vip-countdown" id="vipCountdownBox" hidden>
+          <div class="vip-countdown-top">
+            <span id="vipCountdownText">临时会员打卡进度</span>
+            <b id="vipCountdownBadge">0/7</b>
+          </div>
+          <div class="vip-countdown-bar"><div class="vip-countdown-fill" id="vipCountdownFill" style="width:0%"></div></div>
+        </div>
+      </div>
+
+      <div class="vip-tip-line">
+        <b>💡 小贴士：</b>签到/打卡领到的<b>临时会员</b>在有效期内，即可直接用下方纯积分 0 元续期正式会员。
+      </div>
+
+      <div class="inline-msg" id="vipExchangeResult" hidden style="margin-top:0;margin-bottom:10px"></div>
+
+      <div class="vip-goods-sec">
+        <div class="vip-goods-hd">
+          <span class="vip-goods-title">纯积分 0 元会员（会员专享）</span>
+          <button class="btn xs ghost" id="btnVipRefreshMall" type="button">刷新</button>
+        </div>
+        <div class="vip-goods-list" id="vipGoodsList">
+          <div class="vip-goods-empty"><span class="spin" style="vertical-align:middle;margin-right:6px"></span>加载实时库存…</div>
+        </div>
+      </div>
+
+      <details class="fold" style="margin-bottom:0">
+        <summary>手机 / 电脑 / 微信手动兑换路径</summary>
+        <div class="fold-bd">
+          <div class="vip-path-list">
+            <div class="vip-path-item"><span class="vip-path-badge">网页</span><span>官方商城 → <b>会员专享</b> 或 <b>1元起兑</b> → 勾选「我可兑换」</span></div>
+            <div class="vip-path-item"><span class="vip-path-badge">手机</span><span>WPS App → 我 → 会员/积分中心 → 积分商城</span></div>
+            <div class="vip-path-item"><span class="vip-path-badge">电脑</span><span>WPS 客户端 → 个人中心 → 积分商城</span></div>
+            <div class="vip-path-item"><span class="vip-path-badge">微信</span><span>小程序「WPS 会员服务」→ 福利/积分兑换</span></div>
+          </div>
+        </div>
+      </details>
+
+      <div class="vip-note">日常签到只增不耗；仅点击确认后才扣积分直兑，如遇官方滑块/短信校验请点下方前往官方商城。</div>
+    </div>
+    <div class="modal-ft">
+      <a class="btn outline sm" id="vipGuideMallLink" href="https://personal-act.wps.cn/rubik2/portal/HD2025091109421588/YM2025091109420092" target="_blank" rel="noopener noreferrer" style="text-decoration:none">打开官方商城 ↗</a>
+      <button class="btn sm" id="btnVipGuideDone" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
 <!-- ==================== 轻量确认弹窗（替代原生 confirm） ==================== -->
 <div class="modal-mask" id="confirmModal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
@@ -1223,8 +1373,11 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     sign_and_tasks: true,
     task_lottery: true,
     daily_benefits: true,
-    lingxi_checkin: true
+    lingxi_checkin: true,
+    daily_privilege_select: false
   };
+
+  var DEFAULT_POINTS_MALL_URL = "https://personal-act.wps.cn/rubik2/portal/HD2025091109421588/YM2025091109420092";
 
   var CHANNEL_META = {
     wecom: {
@@ -1266,10 +1419,11 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   };
 
   var STATE = {
-    version: "1.2.4",
+    version: "1.2.5",
     app_name: "WPS 签到助手（第三方）",
     feedback_email: "1182248344@qq.com",
     repo_url: "",
+    points_mall_url: DEFAULT_POINTS_MALL_URL,
     auth_enabled: true,
     today: "",
     auto_sign: true,
@@ -1341,6 +1495,14 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(/^(https?:|javascript:|data:|\/\/)/i.test(u)) return "";
     if(u.indexOf("./") === 0) return u;
     return "./" + u.replace(/^\/+/, "");
+  }
+
+  function normalizeWpsMallUrl(url){
+    var u = String(url || "").trim();
+    if(/^https:\/\/personal-act\.wps\.cn\/rubik2\/portal\/HD\d+\/YM\d+\/?$/.test(u)){
+      return u;
+    }
+    return DEFAULT_POINTS_MALL_URL;
   }
 
   function apiRequest(method, url, body){
@@ -1511,7 +1673,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   /* ==================== 主界面渲染 ==================== */
   function renderTopbar(){
     var appName = STATE.app_name || "WPS 签到助手（第三方）";
-    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.4";
+    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.5";
     $("appTitle").textContent = appName;
     $("lockAppName").textContent = appName;
     $("aboutAppName").textContent = appName;
@@ -1546,22 +1708,15 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       parts.push("自动签到已关闭");
     }
     if(!accs.length){
-      parts.push("尚未添加账号");
+      parts.push("未添加账号");
     } else if(expiredCount > 0){
-      parts.push(accs.length + " 个账号（" + expiredCount + " 个失效待续期）");
+      parts.push(accs.length + " 账号（" + expiredCount + " 失效）");
     } else if(unsignedCount > 0){
-      parts.push(accs.length + " 个账号正常 · " + unsignedCount + " 个今日待签");
+      parts.push(unsignedCount + "/" + accs.length + " 今日待签");
     } else {
-      parts.push(accs.length + " 个账号今日已全部完成");
+      parts.push("今日已全签");
     }
     $("appSubtitle").textContent = parts.join(" · ");
-
-    var notifyText = (STATE.notify && STATE.notify.enabled)
-      ? ("推送已开(" + (STATE.notify.channel || "wecom") + ")")
-      : "推送未开启";
-    $("settingsSummary").textContent =
-      (STATE.auto_sign ? ("每日 " + (STATE.auto_time || "07:30") + " 自动签") : "自动签到未开") +
-      " · " + notifyText + " · 失败重试 " + (STATE.retry_count != null ? STATE.retry_count : 2) + " 次";
   }
 
   function renderExpiredBanner(){
@@ -1637,10 +1792,10 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
             '</svg>' +
           '</div>' +
           '<h2>还没有添加 WPS 账号</h2>' +
-          '<p>用手机 WPS 或微信扫一扫，即可每日自动完成签到、日常任务与免费福利；凭据仅保存在本机 NAS。</p>' +
+          '<p>扫码添加账号，每日自动攒积分、领临时会员并续期 WPS 会员。</p>' +
           '<div class="empty-actions">' +
-            '<button class="btn lg" type="button" data-act="open-qr-add">手机扫码添加账号</button>' +
-            '<button class="btn link" type="button" data-act="open-manual-add">或手动粘贴 cURL / Cookie 导入</button>' +
+            '<button class="btn lg" type="button" data-act="open-qr-add">手机扫码添加</button>' +
+            '<button class="btn link" type="button" data-act="open-manual-add">手动粘贴 cURL / Cookie</button>' +
           '</div>' +
         '</div>';
       return;
@@ -1693,6 +1848,10 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       } else if(!expired && !running && a.valid == null){
         badges += '<span class="badge warn">待检测</span>';
       }
+      if(!expired && a.vip_active === true && a.vip_name){
+        var expShort = a.vip_expire_date ? (" 至 " + a.vip_expire_date) : "";
+        badges += '<span class="badge ok">' + esc(a.vip_name + expShort) + "</span>";
+      }
 
       var primaryBtn = expired
         ? '<button class="btn sm danger" type="button" data-act="reauth-qr" data-id="' + esc(aid) + '"' + (running ? " disabled" : "") + '>重新扫码</button>'
@@ -1704,28 +1863,44 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       var intVal = a.last_integral != null ? esc(a.last_integral) : "—";
       var deltaHtml = (typeof a.last_delta === "number" && a.last_delta > 0)
         ? ' <span class="delta">+' + esc(a.last_delta) + "</span>" : "";
-      metrics.push('<span class="metric">积分 <b>' + intVal + "</b>" + deltaHtml + "</span>");
+      var vipBtnHtml = ' <button class="vip-pill" type="button" data-act="open-vip-guide" data-id="' + esc(aid) + '" title="查看可兑换 WPS 会员与库存">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17l2-11 5 5 3-7 3 7 5-5 2 11z"/><path d="M4 21h16"/></svg>' +
+        '<span>兑会员</span></button>';
+      metrics.push('<span class="metric">积分 <b>' + intVal + "</b>" + deltaHtml + vipBtnHtml + "</span>");
       if(a.days != null && Number(a.days) > 0){
         metrics.push('<span class="metric">连续 <b>' + esc(a.days) + "</b> 天</span>");
       }
+      if(typeof a.fragment_days === "number"){
+        var fTarget = Number(a.fragment_target) || 7;
+        var fRemain = Math.max(0, fTarget - a.fragment_days);
+        var fTxt = fRemain > 0
+          ? ("临时会员 <b>" + esc(a.fragment_days) + "/" + esc(fTarget) + "</b>（差" + esc(fRemain) + "天）")
+          : ("临时会员 <b>可领取</b>");
+        metrics.push('<span class="frag-info' + (fRemain === 0 ? " ready" : "") + '">' + fTxt + "</span>");
+      }
       if(a.lingxi_credits != null){
-        metrics.push('<span class="metric">灵犀智点 <b>' + esc(a.lingxi_credits) + "</b></span>");
+        metrics.push('<span class="metric">智点 <b>' + esc(a.lingxi_credits) + "</b></span>");
       }
-      if(a.last_sign_date){
-        var timeTxt = a.last_sign_date + (a.last_sign_time ? " " + a.last_sign_time : "");
-        metrics.push('<span class="metric">上次签到 <b>' + esc(timeTxt) + "</b></span>");
-      }
-      if(a.uid){
-        metrics.push('<span class="metric">UID <b>' + esc(a.uid) + "</b></span>");
+
+      var expireHtml = "";
+      if(typeof a.month_expire === "number" && a.month_expire > 0){
+        expireHtml =
+          '<button class="expire-strip" type="button" data-act="open-vip-guide" data-id="' + esc(aid) + '">' +
+            '<span class="expire-strip-l">' +
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>' +
+              '<span>月底过期 <b>' + esc(a.month_expire) + '</b> 积分</span>' +
+            '</span>' +
+            '<span class="expire-strip-cta">去兑换 ›</span>' +
+          '</button>';
       }
 
       var summaryHtml = "";
       if(expired && a.valid_reason){
         summaryHtml = '<div class="acc-summary err">' + esc(a.valid_reason) + "</div>";
       } else if(a.last_summary){
-        summaryHtml = '<div class="acc-summary' + (transientErr ? " err" : "") + '">' + esc(a.last_summary) + "</div>";
+        summaryHtml = '<div class="acc-summary' + (transientErr ? " err" : "") + '" title="' + esc(a.last_summary) + '">' + esc(a.last_summary) + "</div>";
       } else if(a.last_check){
-        summaryHtml = '<div class="acc-summary dim">最近检测正常（' + esc(a.last_check) + "），尚未执行签到</div>";
+        summaryHtml = '<div class="acc-summary dim">最近检测正常（' + esc(a.last_check) + "）</div>";
       }
 
       var rewardsHtml = "";
@@ -1760,6 +1935,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
             "</div>" +
           "</div>" +
           '<div class="acc-metrics">' + metrics.join("") + "</div>" +
+          expireHtml +
           summaryHtml +
           rewardsHtml +
         "</article>";
@@ -1780,7 +1956,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         input.checked = on;
       }
     });
-    $("taskEnabledCount").textContent = "已开启 " + enabled + "/" + keys.length;
+    $("taskEnabledCount").textContent = enabled + "/" + keys.length;
   }
 
   function renderRecentLogs(){
@@ -1910,6 +2086,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     closeAuthModal();
     closeRenameModal();
     closeTextModal();
+    closeVipGuideModal();
     closeConfirm();
     var isSetup = !!setupRequired;
     $("lockAppName").textContent = STATE.app_name || "WPS 签到助手（第三方）";
@@ -2234,6 +2411,9 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       if(d.app_name) STATE.app_name = d.app_name;
       if(typeof d.feedback_email === "string" && d.feedback_email) STATE.feedback_email = d.feedback_email;
       if(typeof d.repo_url === "string") STATE.repo_url = d.repo_url;
+      if(typeof d.points_mall_url === "string" && d.points_mall_url){
+        STATE.points_mall_url = normalizeWpsMallUrl(d.points_mall_url);
+      }
       if(typeof d.auth_enabled === "boolean") STATE.auth_enabled = d.auth_enabled;
       if(d.today) STATE.today = d.today;
       if(typeof d.auto_sign === "boolean") STATE.auto_sign = d.auto_sign;
@@ -2522,6 +2702,272 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     $("textModal").hidden = true;
     copyModalText = "";
     recordModalCtx = { accId: "", tab: "logs" };
+  }
+
+  /* ==================== WPS 会员兑换中心弹窗（软件内直兑 + 官方兜底） ==================== */
+  var vipModalCtx = { accId: "", loading: false, exchangingId: 0, overview: null };
+
+  function renderVipCountdown(frag, fallbackAcc){
+    var box = $("vipCountdownBox");
+    var hasFrag = frag && frag.found;
+    var signedDays = hasFrag ? Number(frag.signed_days || 0) : (fallbackAcc && typeof fallbackAcc.fragment_days === "number" ? fallbackAcc.fragment_days : null);
+    var targetDays = hasFrag ? Number(frag.target_days || 7) : (fallbackAcc && Number(fallbackAcc.fragment_target) ? Number(fallbackAcc.fragment_target) : 7);
+    if(signedDays == null){
+      box.hidden = true;
+      return;
+    }
+    var remain = Math.max(0, targetDays - signedDays);
+    var pct = Math.max(0, Math.min(100, Math.round((signedDays / Math.max(1, targetDays)) * 100)));
+    var rewardLbl = (hasFrag && frag.reward_name) || (fallbackAcc && fallbackAcc.fragment_reward) || "免费临时会员";
+    if(hasFrag && frag.received){
+      $("vipCountdownText").textContent = "本周期「" + rewardLbl + "」已领取";
+      $("vipCountdownBadge").textContent = targetDays + "/" + targetDays;
+    } else if(remain === 0){
+      $("vipCountdownText").textContent = "打卡已满，签到可领「" + rewardLbl + "」";
+      $("vipCountdownBadge").textContent = "可领";
+    } else {
+      $("vipCountdownText").textContent = "距免费领「" + rewardLbl + "」还差 " + remain + " 天";
+      $("vipCountdownBadge").textContent = signedDays + "/" + targetDays;
+    }
+    $("vipCountdownFill").style.width = pct + "%";
+    box.hidden = false;
+  }
+
+  function renderVipGoodsList(overview, acc){
+    var listEl = $("vipGoodsList");
+    var mallUrl = normalizeWpsMallUrl((overview && overview.mall_url) || (acc && acc.mall_url) || STATE.points_mall_url);
+    var goods = (overview && Array.isArray(overview.goods)) ? overview.goods : [];
+    if(!goods.length){
+      var errTxt = (overview && overview.goods_msg) ? ("拉取官方会员档位失败：" + esc(overview.goods_msg)) : "暂未拉取到可直兑的纯积分 WPS 会员商品，可直接前往官方商城查看。";
+      listEl.innerHTML = '<div class="vip-goods-empty">' + errTxt + "</div>";
+      return;
+    }
+    var needSms = overview ? overview.need_sms : null;
+    var vipObj = (overview && overview.vip_status) || {};
+    var isVip = vipObj.ok ? !!vipObj.is_vip : (acc ? acc.vip_active : null);
+    var pts = (overview && overview.integral != null) ? overview.integral : (acc ? acc.last_integral : null);
+
+    listEl.innerHTML = goods.map(function(g){
+      var gid = Number(g.goods_id) || 0;
+      var cost = Number(g.cost_rice) || 0;
+      var quota = Number(g.quota) || 0;
+      var enoughPts = (pts == null) ? true : (pts >= cost);
+      var canDirect = !!g.can_exchange_now && !!acc;
+      var busy = vipModalCtx.exchangingId === gid;
+
+      var actHtml = "";
+      if(!acc){
+        actHtml = '<a class="btn xs outline" href="' + esc(mallUrl) + '" target="_blank" rel="noopener noreferrer" style="text-decoration:none">去官网看</a>';
+      } else if(quota <= 0){
+        actHtml = '<button class="btn xs ghost" type="button" disabled>今日已兑完</button>';
+      } else if(!enoughPts){
+        var diff = Math.max(1, cost - pts);
+        actHtml = '<button class="btn xs ghost" type="button" disabled>还差 ' + esc(diff) + ' 分</button>';
+      } else if(g.member_limit && isVip === false){
+        actHtml = '<a class="btn xs outline" href="' + esc(mallUrl) + '" target="_blank" rel="noopener noreferrer" style="text-decoration:none" title="需有效 WPS 会员身份，可等打卡领临时会员后再来 0 元续期">需会员资格</a>';
+      } else if(needSms === true){
+        actHtml = '<a class="btn xs outline" href="' + esc(mallUrl) + '" target="_blank" rel="noopener noreferrer" style="text-decoration:none" title="官方触发滑块与短信校验，请前往官方商城兑换">去官方验证 ↗</a>';
+      } else {
+        actHtml = '<button class="btn xs" type="button" data-act="vip-direct-exchange" data-goods-id="' + esc(gid) + '" data-goods-name="' + esc(g.name) + '" data-goods-cost="' + esc(cost) + '"' + (vipModalCtx.exchangingId ? " disabled" : "") + '>' +
+          (busy ? '<span class="spin"></span><span>兑换中</span>' : "立即兑换") +
+        "</button>";
+      }
+
+      var stockTxt = quota > 0 ? ("余 " + quota) : "已兑完";
+      return (
+        '<div class="vip-goods-item' + (canDirect ? " can-buy" : "") + '">' +
+          '<div class="vip-goods-info">' +
+            '<div class="vip-goods-name">' + esc(g.name) + '</div>' +
+            '<div class="vip-goods-meta">' +
+              '<span class="vip-goods-cost">' + esc(cost) + ' 积分</span>' +
+              '<span>' + esc(stockTxt) + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="vip-goods-act">' + actHtml + '</div>' +
+        '</div>'
+      );
+    }).join("");
+  }
+
+  function applyVipOverviewUI(overview, acc){
+    var mallUrl = normalizeWpsMallUrl((overview && overview.mall_url) || (acc && acc.mall_url) || STATE.points_mall_url);
+    $("vipGuideMallLink").setAttribute("href", mallUrl);
+
+    var pts = (overview && overview.integral != null) ? overview.integral : (acc ? acc.last_integral : null);
+    $("vipGuidePoints").innerHTML = (pts != null ? esc(pts) : "—") + "<span>积分</span>";
+
+    var me = (overview && typeof overview.month_expire === "number") ? overview.month_expire : (acc && typeof acc.month_expire === "number" ? acc.month_expire : 0);
+    var expireEl = $("vipGuideExpire");
+    if(me > 0){
+      expireEl.textContent = "⚠️ 本月底将过期 " + me + " 积分，建议及时兑换";
+      expireEl.hidden = false;
+    } else {
+      expireEl.hidden = true;
+    }
+
+    var vipBadge = $("vipStatusBadge");
+    var vs = (overview && overview.vip_status) || null;
+    if(vs && vs.ok){
+      if(vs.is_vip){
+        vipBadge.textContent = (vs.vip_name || "WPS 会员") + (vs.expire_date ? (" 至 " + vs.expire_date) : "");
+        vipBadge.className = "badge ok";
+      } else {
+        vipBadge.textContent = vs.vip_name || "非会员";
+        vipBadge.className = "badge warn";
+      }
+    } else if(acc && acc.vip_active === true){
+      vipBadge.textContent = (acc.vip_name || "WPS 会员") + (acc.vip_expire_date ? (" 至 " + acc.vip_expire_date) : "");
+      vipBadge.className = "badge ok";
+    } else if(acc && acc.vip_active === false){
+      vipBadge.textContent = acc.vip_name || "非会员";
+      vipBadge.className = "badge warn";
+    } else {
+      vipBadge.textContent = "官方商城";
+      vipBadge.className = "badge muted";
+    }
+
+    var smsBadge = $("vipSmsBadge");
+    if(overview && overview.need_sms_checked){
+      smsBadge.hidden = false;
+      if(overview.need_sms === false){
+        smsBadge.textContent = "可软件内直兑";
+        smsBadge.className = "badge ok";
+      } else {
+        smsBadge.textContent = "需官方验证";
+        smsBadge.className = "badge warn";
+      }
+    } else {
+      smsBadge.hidden = true;
+    }
+
+    renderVipCountdown(overview ? overview.fragment_progress : null, acc);
+    renderVipGoodsList(overview, acc);
+  }
+
+  function loadVipMallForAccount(accId){
+    var acc = accId ? findAccountById(accId) : null;
+    vipModalCtx.accId = acc ? acc.id : "";
+    vipModalCtx.overview = null;
+    $("vipExchangeResult").hidden = true;
+
+    if(!acc){
+      $("vipGuideAccLabel").textContent = "未添加账号";
+      $("vipStatusBadge").textContent = "—";
+      $("vipStatusBadge").className = "badge muted";
+      $("vipSmsBadge").hidden = true;
+      $("vipGuidePoints").innerHTML = "—<span>积分</span>";
+      $("vipGuideExpire").hidden = true;
+      $("vipCountdownBox").hidden = true;
+      $("vipGoodsList").innerHTML = '<div class="vip-goods-empty">请先扫码添加 WPS 账号。</div>';
+      return;
+    }
+
+    var name = acc.label || acc.nickname || "当前账号";
+    $("vipGuideAccLabel").textContent = name;
+    applyVipOverviewUI(null, acc);
+    $("vipStatusBadge").textContent = "同步中…";
+    $("vipStatusBadge").className = "badge run";
+    $("vipGoodsList").innerHTML = '<div class="vip-goods-empty"><span class="spin" style="vertical-align:middle;margin-right:6px"></span>加载实时库存…</div>';
+
+    var btnRef = $("btnVipRefreshMall");
+    btnRef.disabled = true;
+    vipModalCtx.loading = true;
+    apiRequest("GET", "./api/accounts/" + encodeURIComponent(acc.id) + "/vip_mall").then(function(d){
+      vipModalCtx.loading = false;
+      btnRef.disabled = false;
+      if($("vipGuideModal").hidden || vipModalCtx.accId !== acc.id) return;
+      if(!d || !d.ok){
+        $("vipStatusBadge").textContent = "同步失败";
+        $("vipStatusBadge").className = "badge warn";
+        $("vipGoodsList").innerHTML = '<div class="vip-goods-empty">' + esc((d && d.msg) || "查询官方积分商城失败，请点击重试或直接前往官方商城") + "</div>";
+        return;
+      }
+      vipModalCtx.overview = d;
+      applyVipOverviewUI(d, acc);
+      fetchState();
+    });
+  }
+
+  function requestVipDirectExchange(goodsId, goodsName, goodsCost){
+    var acc = findAccountById(vipModalCtx.accId);
+    if(!acc || !goodsId) return;
+    var ov = vipModalCtx.overview || {};
+    var curPts = (ov.integral != null) ? ov.integral : acc.last_integral;
+    var remainTxt = (typeof curPts === "number") ? ("兑换后预计剩余 " + Math.max(0, curPts - goodsCost) + " 积分。") : "";
+    openConfirm({
+      title: "确认消耗积分兑换 WPS 会员",
+      desc: "确认为账号「" + (acc.label || acc.nickname || "账号") + "」消耗 " + goodsCost + " 积分（0 元）直兑「" + goodsName + "」？" + remainTxt + "此操作将直接提交 WPS 官方且不可撤销。",
+      okText: "确认消耗积分兑换",
+      onOk: function(){
+        executeVipDirectExchange(acc.id, goodsId, goodsName);
+      }
+    });
+  }
+
+  function executeVipDirectExchange(accId, goodsId, goodsName){
+    var resBox = $("vipExchangeResult");
+    resBox.hidden = true;
+    vipModalCtx.exchangingId = goodsId;
+    renderVipGoodsList(vipModalCtx.overview, findAccountById(accId));
+
+    apiRequest("POST", "./api/accounts/" + encodeURIComponent(accId) + "/vip_exchange", {
+      goods_id: goodsId,
+      confirm: true
+    }).then(function(d){
+      vipModalCtx.exchangingId = 0;
+      if($("vipGuideModal").hidden || vipModalCtx.accId !== accId) return;
+      resBox.hidden = false;
+      if(d && d.ok){
+        resBox.className = "inline-msg ok";
+        resBox.textContent = d.msg || ("兑换「" + goodsName + "」成功！");
+        toast("WPS 会员兑换成功！", "ok");
+        loadVipMallForAccount(accId);
+        fetchState();
+      } else {
+        resBox.className = "inline-msg " + (d && d.need_sms ? "warn" : "err");
+        resBox.textContent = (d && d.msg) || "兑换未完成，请前往 WPS 官方积分商城操作。";
+        if(d && d.need_sms && vipModalCtx.overview){
+          vipModalCtx.overview.need_sms = true;
+          vipModalCtx.overview.need_sms_checked = true;
+          applyVipOverviewUI(vipModalCtx.overview, findAccountById(accId));
+        } else {
+          renderVipGoodsList(vipModalCtx.overview, findAccountById(accId));
+        }
+        toast((d && d.msg) || "兑换未完成", d && d.need_sms ? "warn" : "err");
+      }
+    });
+  }
+
+  function openVipGuideModal(accId){
+    var accs = STATE.accounts || [];
+    var selField = $("vipAccSelectField");
+    var sel = $("vipGuideAccSelect");
+    var chosenId = accId || "";
+    if(!chosenId && accs.length){
+      var firstValid = accs.find(function(x){ return !isAccountExpired(x); });
+      chosenId = (firstValid || accs[0]).id || "";
+    }
+
+    if(accs.length > 1){
+      sel.innerHTML = accs.map(function(a, idx){
+        var lbl = a.label || a.nickname || ("账号 " + (idx + 1));
+        var ptsStr = a.last_integral != null ? (" · " + a.last_integral + " 积分") : "";
+        return '<option value="' + esc(a.id) + '">' + esc(lbl + ptsStr) + "</option>";
+      }).join("");
+      sel.value = chosenId;
+      selField.hidden = false;
+    } else {
+      selField.hidden = true;
+    }
+
+    $("vipGuideModal").hidden = false;
+    loadVipMallForAccount(chosenId);
+  }
+
+  function closeVipGuideModal(){
+    $("vipGuideModal").hidden = true;
+    vipModalCtx.accId = "";
+    vipModalCtx.exchangingId = 0;
   }
 
   /* ==================== 确认弹窗 ==================== */
@@ -2921,11 +3367,10 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     $("lockBrandSvg").hidden = false;
   });
 
-  // 顶栏与底部按钮
+  // 顶栏按钮
   $("btnTopAdd").addEventListener("click", function(){ openAuthModal({ tab: "qr" }); });
   $("btnTopSettings").addEventListener("click", openSettingsDrawer);
   $("btnTopLock").addEventListener("click", doLogout);
-  $("btnBottomSettings").addEventListener("click", openSettingsDrawer);
   $("btnCloseSettings").addEventListener("click", closeSettingsDrawer);
   $("settingsDrawer").addEventListener("click", function(e){
     if(e.target === $("settingsDrawer")) closeSettingsDrawer();
@@ -3015,6 +3460,15 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       var id = actEl.getAttribute("data-id") || "";
       if(act === "open-qr-add"){ openAuthModal({ tab: "qr" }); return; }
       if(act === "open-manual-add"){ openAuthModal({ tab: "manual" }); return; }
+      if(act === "open-vip-guide"){ openVipGuideModal(id); return; }
+      if(act === "vip-direct-exchange"){
+        requestVipDirectExchange(
+          Number(actEl.getAttribute("data-goods-id") || 0),
+          actEl.getAttribute("data-goods-name") || "WPS 会员",
+          Number(actEl.getAttribute("data-goods-cost") || 0)
+        );
+        return;
+      }
       if(act === "toggle-menu"){
         openMenuAccId = (openMenuAccId === id) ? null : id;
         renderAccounts();
@@ -3102,6 +3556,19 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(e.target === $("textModal")) closeTextModal();
   });
 
+  // 兑换 WPS 会员中心弹窗事件
+  $("btnCloseVipGuide").addEventListener("click", closeVipGuideModal);
+  $("btnVipGuideDone").addEventListener("click", closeVipGuideModal);
+  $("btnVipRefreshMall").addEventListener("click", function(){
+    if(vipModalCtx.accId && !vipModalCtx.loading) loadVipMallForAccount(vipModalCtx.accId);
+  });
+  $("vipGuideAccSelect").addEventListener("change", function(){
+    loadVipMallForAccount(this.value);
+  });
+  $("vipGuideModal").addEventListener("click", function(e){
+    if(e.target === $("vipGuideModal")) closeVipGuideModal();
+  });
+
   // 确认弹窗事件
   $("btnCloseConfirm").addEventListener("click", closeConfirm);
   $("btnConfirmCancel").addEventListener("click", closeConfirm);
@@ -3119,6 +3586,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     if(e.key !== "Escape") return;
     if(!$("confirmModal").hidden){ closeConfirm(); return; }
     if(!$("renameModal").hidden){ closeRenameModal(); return; }
+    if(!$("vipGuideModal").hidden){ closeVipGuideModal(); return; }
     if(!$("textModal").hidden){ closeTextModal(); return; }
     if(!$("authModal").hidden){ closeAuthModal(); return; }
     if(drawerOpen){ closeSettingsDrawer(); return; }

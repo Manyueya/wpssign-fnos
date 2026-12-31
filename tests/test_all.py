@@ -221,9 +221,321 @@ class TestWpsApiLogic(unittest.TestCase):
                 "task_lottery": False,
                 "daily_benefits": False,
                 "lingxi_checkin": False,
+                "daily_privilege_select": False,
             }
         )
         self.assertFalse(res["ok"])
+
+    def test_points_mall_readonly_and_url_whitelist(self):
+        self.assertTrue(
+            wps_api.is_safe_wps_portal_url(
+                "https://personal-act.wps.cn/rubik2/portal/HD2025091109421588/YM2025091109420092"
+            )
+        )
+        self.assertFalse(wps_api.is_safe_wps_portal_url("http://personal-act.wps.cn/rubik2/portal/HD1/YM1"))
+        self.assertFalse(wps_api.is_safe_wps_portal_url("https://evil.example.com/rubik2/portal/HD1/YM1"))
+        self.assertFalse(wps_api.is_safe_wps_portal_url("javascript:alert(1)"))
+
+        client = wps_api.WpsClient("uid=12345; wps_sid=V02S_dummy", user_id=12345, sleep_fn=lambda _: None)
+        fake_tiance = (
+            200,
+            {
+                "result": "ok",
+                "data": [
+                    {
+                        "title": "积分商城",
+                        "link": "https://personal-act.wps.cn/rubik2/portal/HD2025091109421588/YM2025091109420092?cs_from=test",
+                    }
+                ],
+            },
+        )
+        fake_mall_page = {
+            "result": "ok",
+            "data": [
+                {
+                    "type": 30,
+                    "integral_waterfall": {"month_expire": 180, "user_integral": 2680},
+                },
+                {
+                    "type": 45,
+                    "lottery_v2": {"lottery_list": [{"session_id": 1, "times": 5, "cost_integral": 20}]},
+                },
+            ],
+        }
+        with mock.patch.object(client, "_json", return_value=fake_tiance), mock.patch.object(
+            client, "fetch_rubik_page", return_value=fake_mall_page
+        ), mock.patch.object(client, "_component_action") as m_act:
+            info = client.get_points_mall_info()
+            self.assertTrue(info["ok"])
+            self.assertEqual(info["month_expire"], 180)
+            self.assertEqual(info["user_integral"], 2680)
+            self.assertEqual(info["mall_url"], wps_api.POINTS_MALL_DEFAULT_URL)
+            m_act.assert_not_called()
+
+    def test_pc_extra_tasks_filtering_and_pending_recheck(self):
+        client = wps_api.WpsClient("uid=12345; wps_sid=V02S_dummy", user_id=12345, sleep_fn=lambda _: None)
+        pc_page = {
+            "tasks": [
+                {"task_id": 20, "title": "已在H5做过", "task_status": 0, "task_event": "click"},
+                {"task_id": 305, "title": "在任务中心完成任意消费", "task_status": 0, "task_event": "combo"},
+                {"task_id": 319, "title": "发微博推荐会员权益", "task_status": 0, "task_event": "weibo_share"},
+                {"task_id": 11, "title": "完成1次PDF转换", "task_status": 0, "task_event": "func_exp"},
+                {"task_id": 9, "title": "去教师认证", "task_status": 0, "task_event": "click"},
+                {"task_id": 50, "title": "体验1次AI功能", "task_status": 0, "task_event": "click"},
+            ],
+            "task_cu": {
+                "activity_number": wps_api.ACTIVITY,
+                "page_number": wps_api.PAGE_PC,
+                "component_number": "ZJ_PC",
+                "component_node_id": "FN_PC",
+                "filter_params": {},
+            },
+        }
+        called_actions = []
+
+        def _fake_act(body, csrf=True, referer=None):
+            called_actions.append((body.get("component_action"), (body.get("task_center") or {}).get("task_id")))
+            return 200, {"result": "ok", "data": {"task_center": {"success": True}}}
+
+        with mock.patch.object(client, "page_info", return_value=pc_page), mock.patch.object(
+            client, "_component_action", side_effect=_fake_act
+        ):
+            out = client.run_pc_extra_tasks(seen_task_ids={20})
+            self.assertEqual(out["completed"], 1)
+            self.assertEqual(out["skipped"], 4)
+            self.assertEqual(called_actions, [("task_center.finish", 50), ("task_center.reward", 50)])
+
+            recheck = client.claim_pending_task_rewards(
+                [{"task_id": 77, "title": "延迟可领任务", "task_status": 1}, {"task_id": 78, "title": "已领", "task_status": 2}]
+            )
+            self.assertEqual(recheck["rewarded"], 1)
+            self.assertIn(("task_center.reward", 77), called_actions)
+
+    def test_daily_benefits_cross_page_aggregation_and_privilege_select(self):
+        client = wps_api.WpsClient("uid=12345; wps_sid=V02S_dummy", user_id=12345, sleep_fn=lambda _: None)
+        portals = [
+            {"activity_number": "HD1", "page_number": "YM_PC", "filter_params": {}},
+            {"activity_number": "HD1", "page_number": "YM_H5", "filter_params": {}},
+        ]
+        # 页 1 只有瓜分 + 限时免费权益（无打卡、无免费抽奖）；页 2 有 7 天打卡 + 免费抽奖
+        page_pc = {
+            "result": "ok",
+            "data": [
+                {
+                    "type": 32,
+                    "number": "ZJ_DP",
+                    "component_node_id": "FN_DP",
+                    "divide_prize": {
+                        "remain_times": 1,
+                        "divide_prize_details": [
+                            {"title": "超级会员7天卡", "has_join": False, "stock": 100, "session_id": "s1", "cycle_id": "c1"}
+                        ],
+                    },
+                },
+                {
+                    "type": 31,
+                    "number": "ZJ_PS",
+                    "component_node_id": "FN_PS",
+                    "risk_block": False,
+                    "privilege_select": {
+                        "select_reach_limit": False,
+                        "privilege_select_details": [
+                            {
+                                "privilege_id": 13,
+                                "group_id": 1,
+                                "privilege_type": "coupon",
+                                "title": "超级会员满减优惠券",
+                                "daily_stock_refresh_hour": 0,
+                                "has_stock": True,
+                                "has_select": False,
+                            },
+                            {
+                                "privilege_id": 101,
+                                "group_id": 1,
+                                "privilege_type": "rubik_reward",
+                                "title": "1小时超级会员",
+                                "daily_stock_refresh_hour": 0,
+                                "has_stock": True,
+                                "has_select": False,
+                            },
+                        ],
+                    },
+                },
+            ],
+        }
+        today = time.strftime("%Y-%m-%d")
+        page_h5 = {
+            "result": "ok",
+            "data": [
+                {
+                    "type": 42,
+                    "number": "ZJ_FC",
+                    "component_node_id": "FN_FC",
+                    "fragment_collect": {
+                        "sign_series_id": "ser1",
+                        "sign_records": [{"sign_date": today, "sign_status": "unsigned"}],
+                    },
+                },
+                {
+                    "type": 45,
+                    "number": "ZJ_LT",
+                    "component_node_id": "FN_LT",
+                    "lottery_v2": {
+                        "lottery_list": [{"session_id": 3001, "session_status": "IN_PROGRESS", "times": 1}]
+                    },
+                },
+            ],
+        }
+
+        def _fake_fetch(act, pg, fp=None):
+            return page_pc if pg == "YM_PC" else page_h5
+
+        actions = []
+
+        def _fake_action(body, csrf=True, referer=None):
+            act_name = body.get("component_action")
+            actions.append((act_name, body))
+            if act_name == "fragment_collect.sign_in":
+                return 200, {"result": "ok", "data": {"fragment_collect": {"sign_series_id": "ser1"}}}
+            if act_name == "divide_prize.sign_up":
+                return 200, {"result": "ok", "data": {}}
+            if act_name == "lottery_v2.exec":
+                return 200, {"result": "ok", "data": {"lottery_v2": {"reward_name": "2积分", "reward_type": "integral"}}}
+            if act_name == "privilege_select.exec":
+                return 200, {"result": "ok", "data": {"privilege_select": {"success": True}}}
+            return 200, {"result": "ok", "data": {}}
+
+        with mock.patch.object(client, "discover_daily_benefits_portal", return_value=portals), mock.patch.object(
+            client, "fetch_rubik_page", side_effect=_fake_fetch
+        ), mock.patch.object(client, "_component_action", side_effect=_fake_action):
+            summary = client.run_daily_benefits(run_core=True, enable_privilege_select=True)
+            self.assertTrue(summary["ok"])
+            self.assertEqual(len(summary["portals"]), 2)
+            self.assertTrue(summary["fragment"]["signed_now"])
+            self.assertEqual(summary["divide_prize"]["joined"], 1)
+            self.assertEqual(summary["lottery"]["draws"], 1)
+            self.assertTrue(summary["privilege_select"]["received"])
+            ps_calls = [b for name, b in actions if name == "privilege_select.exec"]
+            self.assertEqual(len(ps_calls), 1)
+            self.assertEqual(ps_calls[0]["privilege_select"]["privilege_id"], 101)
+
+    def test_lingxi_growth_plan_fallback(self):
+        client = wps_api.WpsClient("uid=12345; wps_sid=V02S_dummy", user_id=12345, sleep_fn=lambda _: None)
+
+        def _fake_json(method, url, body=None, headers=None, params=None, **kw):
+            if url.endswith("/api/public/v1/tasks"):
+                return 200, {"result": "ok", "data": {"tasks": []}}
+            if url.endswith("/api/public/v1/growth_plan"):
+                return 200, {
+                    "result": "ok",
+                    "v7code": 0,
+                    "data": {"login_reward": [{"task_key": "daily_check_in", "status": "claimable", "reward_amount": 50}]},
+                }
+            if url.endswith("/api/public/v1/tasks/daily_check_in/claim"):
+                return 200, {"result": "ok", "data": {"status": "claimed"}}
+            if url.endswith("/api/public/v1/credits/balance"):
+                return 200, {"result": "ok", "data": {"balance": 350}}
+            return 404, {"result": "error"}
+
+        with mock.patch.object(client, "_json", side_effect=_fake_json):
+            res = client.run_lingxi_checkin()
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["signed"])
+            self.assertFalse(res["skipped"])
+            self.assertEqual(res["credits"], 350)
+
+    def test_vip_status_and_direct_exchange_guards(self):
+        client = wps_api.WpsClient("uid=12345; wps_sid=V02S_dummy", user_id=12345, sleep_fn=lambda _: None)
+        now_ts = int(time.time())
+
+        # 1. 仅稻壳会员 (12) 不满足 member_limit=20；超级会员 (vip_pro) 满足
+        with mock.patch.object(
+            client,
+            "_json",
+            side_effect=[
+                (200, {"server_time": now_ts, "merchandises": [{"sku_key": "12", "effect_time": now_ts - 10, "expire_time": now_ts + 86400}]}),
+                (200, {"server_time": now_ts, "merchandises": [{"sku_key": "vip_pro", "effect_time": now_ts - 10, "expire_time": now_ts + 86400 * 10}]}),
+            ],
+        ):
+            v1 = client.get_vip_status()
+            self.assertTrue(v1["ok"])
+            self.assertFalse(v1["is_vip"])
+            v2 = client.get_vip_status()
+            self.assertTrue(v2["ok"])
+            self.assertTrue(v2["is_vip"])
+            self.assertEqual(v2["vip_name"], "WPS 超级会员")
+            self.assertGreaterEqual(v2["remain_days"], 10)
+
+        # 2. 商品列表严格过滤现金商品与非 WPS 实物，按积分升序排序
+        raw_goods_resp = (
+            200,
+            {
+                "result": "ok",
+                "data": {
+                    "list": [
+                        {"goods_id": 2581, "name": "1个月WPS超级会员", "cost_rice": 1990, "cost_money": 0, "quota": 100, "member_limit": "20", "goods_type": "new_privilege", "meta_origin": "wps"},
+                        {"goods_id": 2494, "name": "5天WPS超级会员", "cost_rice": 450, "cost_money": 0, "quota": 500, "member_limit": "20", "goods_type": "new_privilege", "meta_origin": "wps"},
+                        {"goods_id": 3287, "name": "31天WPS超级会员[折扣兑]", "cost_rice": 1000, "cost_money": 9.9, "quota": 500, "member_limit": "", "goods_type": "new_privilege", "meta_origin": "wps"},
+                        {"goods_id": 3801, "name": "手机支架", "cost_rice": 300, "cost_money": 0, "quota": 10, "member_limit": "", "goods_type": "entity", "meta_origin": "jd"},
+                    ]
+                },
+            },
+        )
+        with mock.patch.object(client, "_json", return_value=raw_goods_resp):
+            gr = client.fetch_vip_exchange_goods()
+            self.assertTrue(gr["ok"])
+            self.assertEqual([g["goods_id"] for g in gr["goods"]], [2494, 2581])
+
+        # 3. need_sms=True 时严禁调用下单接口，必须返回 need_sms=True 引导官网
+        fake_mall = {
+            "ok": True,
+            "user_integral": 2440,
+            "month_expire": 0,
+            "mall_url": wps_api.POINTS_MALL_DEFAULT_URL,
+            "waterfall_cu": {"activity_number": "HD1", "page_number": "YM1", "component_number": "ZJ1", "component_node_id": "FN1", "filter_params": {}},
+            "exchange_params": {"channel": "pc_welfare", "source": "pc_store", "integral_source": "store"},
+        }
+        fake_goods = {
+            "ok": True,
+            "goods": [
+                {"goods_id": 2581, "name": "1个月WPS超级会员", "cost_rice": 1990, "cost_money": 0, "quota": 100, "member_limit": "20", "goods_type": "new_privilege", "meta_origin": "wps"}
+            ],
+        }
+        fake_vip_ok = {"ok": True, "is_vip": True, "vip_name": "WPS 超级会员", "expire_date": "2027-02-01"}
+
+        with mock.patch.object(client, "get_points_mall_info", return_value=fake_mall), mock.patch.object(
+            client, "fetch_vip_exchange_goods", return_value=fake_goods
+        ), mock.patch.object(client, "get_vip_status", return_value=fake_vip_ok), mock.patch.object(
+            client, "check_exchange_need_sms", return_value={"ok": True, "need_sms": True, "msg": "need"}
+        ), mock.patch.object(client, "_component_action") as m_act:
+            ex_sms = client.exchange_vip_goods(2581)
+            self.assertFalse(ex_sms["ok"])
+            self.assertTrue(ex_sms["need_sms"])
+            self.assertTrue(ex_sms["need_official_page"])
+            m_act.assert_not_called()
+
+            # 拒绝现金商品 ID
+            ex_cash = client.exchange_vip_goods(3287)
+            self.assertFalse(ex_cash["ok"])
+            m_act.assert_not_called()
+
+        # 4. need_sms=False 且资格齐全时正常调用 integral_waterfall.exchange 并刷新积分
+        after_mall = dict(fake_mall, user_integral=450)
+        with mock.patch.object(client, "get_points_mall_info", side_effect=[fake_mall, after_mall]), mock.patch.object(
+            client, "fetch_vip_exchange_goods", return_value=fake_goods
+        ), mock.patch.object(client, "get_vip_status", return_value=fake_vip_ok), mock.patch.object(
+            client, "check_exchange_need_sms", return_value={"ok": True, "need_sms": False, "msg": "ok"}
+        ), mock.patch.object(
+            client, "_component_action", return_value=(200, {"result": "ok", "data": {"integral_waterfall": {"status": 0}}})
+        ) as m_act_ok:
+            ex_ok = client.exchange_vip_goods(2581)
+            self.assertTrue(ex_ok["ok"])
+            self.assertEqual(ex_ok["integral"], 450)
+            self.assertEqual(ex_ok["goods_id"], 2581)
+            m_act_ok.assert_called_once()
+            sent_body = m_act_ok.call_args[0][0]
+            self.assertEqual(sent_body["component_action"], "integral_waterfall.exchange")
+            self.assertEqual(sent_body["integral_waterfall"]["goods_id"], 2581)
 
 
 class TestServerHTTPAndFeatures(unittest.TestCase):
@@ -601,6 +913,315 @@ class TestServerHTTPAndFeatures(unittest.TestCase):
         self.assertNotIn("k123", clean)
         self.assertNotIn("SECabcdef123456", clean)
 
+    def test_month_expire_persistence_and_notification_alert(self):
+        auth_hdr = self._setup_and_login()
+
+        def _seed(c):
+            c["accounts"] = [
+                server._normalize_account({
+                    "id": "acc_exp",
+                    "label": "主号",
+                    "uid": "9001",
+                    "cookie": "uid=9001; wps_sid=S9001",
+                    "last_integral": 2650,
+                    "month_expire": 150,
+                    "mall_url": "https://evil.example.com/phish",
+                })
+            ]
+            c["notify"] = {
+                "channel": "wecom",
+                "enabled": True,
+                "only_on_error": False,
+                "target": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=testkey123",
+                "dingtalk_secret": "",
+            }
+
+        server.update_cfg(_seed)
+        st, state_d, _, _ = self._req("GET", "/api/state", headers=auth_hdr)
+        self.assertEqual(st, 200)
+        self.assertEqual(state_d["points_mall_url"], wps_api.POINTS_MALL_DEFAULT_URL)
+        acc = state_d["accounts"][0]
+        self.assertEqual(acc["month_expire"], 150)
+        # 非官方域名必须被强制回退为默认官方商城链接
+        self.assertEqual(acc["mall_url"], wps_api.POINTS_MALL_DEFAULT_URL)
+
+        sent_msgs = []
+
+        def _fake_send(ncfg, title, content):
+            sent_msgs.append((title, content))
+            return True, "ok"
+
+        with mock.patch.object(notifier, "send_notification", side_effect=_fake_send):
+            server._send_job_notification(
+                [{"id": "acc_exp", "label": "主号", "status": "ok", "month_expire": 150, "summary": "签到成功", "rewards": []}],
+                "每日自动签到",
+            )
+            server._send_job_notification(
+                [{"id": "acc_exp", "label": "主号", "status": "ok", "month_expire": 0, "summary": "签到成功", "rewards": []}],
+                "每日自动签到",
+            )
+
+        self.assertEqual(len(sent_msgs), 2)
+        self.assertIn("本月底将过期 150 积分", sent_msgs[0][1])
+        self.assertIn("会员专享", sent_msgs[0][1])
+        self.assertIn("只增不耗", sent_msgs[1][1])
+
+    def test_tiance_portal_links_cached_per_client(self):
+        client = wps_api.WpsClient("uid=1001; wps_sid=SID_TEST", sleep_fn=lambda _: None)
+        tiance_calls = []
+
+        def _fake_json(method, url, **kwargs):
+            if url == wps_api.TIANCE_MARKET_URL:
+                tiance_calls.append(kwargs.get("body"))
+                return 200, {
+                    "result": "ok",
+                    "data": [
+                        {
+                            "title": "积分商城",
+                            "link": "https://personal-act.wps.cn/rubik2/portal/HD2025091109421588/YM2025091109420092?position=integral_mall",
+                        },
+                        {
+                            "title": "天天领福利",
+                            "link": "https://personal-act.wps.cn/rubik2/portal/HD2025010100000001/YM2025010100000001?position=pc_fuli",
+                        },
+                    ],
+                }
+            raise AssertionError(f"unexpected url: {url}")
+
+        with mock.patch.object(client, "_json", side_effect=_fake_json):
+            mall_portals = client.discover_points_mall_portal()
+            benefit_portals = client.discover_daily_benefits_portal()
+
+        self.assertEqual(len(tiance_calls), len(wps_api.TIANCE_BENEFIT_CHANNELS))
+        self.assertTrue(any(p["activity_number"] == "HD2025091109421588" for p in mall_portals))
+        self.assertTrue(any(p["activity_number"] == "HD2025010100000001" for p in benefit_portals))
+
+    def test_account_create_and_update_persist_vip_and_fragment(self):
+        auth_hdr = self._setup_and_login()
+        fake_profile = {
+            "valid": True,
+            "reason": "",
+            "uid": 952701,
+            "nickname": "测试昵称",
+            "integral": 2680,
+            "days": 12,
+            "month_expire": 150,
+            "mall_url": wps_api.POINTS_MALL_DEFAULT_URL,
+            "vip_status": {
+                "ok": True,
+                "is_vip": True,
+                "vip_name": "超级会员",
+                "expire_date": "2026-06-18",
+            },
+            "fragment_progress": {
+                "found": True,
+                "signed_days": 3,
+                "target_days": 7,
+                "remaining_days": 4,
+                "reward_name": "超级会员1小时",
+            },
+        }
+        fake_profile_updated = dict(
+            fake_profile,
+            integral=2720,
+            fragment_progress={
+                "found": True,
+                "signed_days": 5,
+                "target_days": 7,
+                "remaining_days": 2,
+                "reward_name": "超级会员1小时",
+            },
+        )
+        with mock.patch.object(
+            wps_auth,
+            "normalize_and_extract_cookie",
+            return_value=(True, {"uid": "952701", "cookie": "uid=952701; wps_sid=S952701", "nickname": "测试昵称"}),
+        ), mock.patch.object(wps_api.WpsClient, "get_profile", return_value=fake_profile):
+            st, d_create, _, _ = self._req(
+                "POST",
+                "/api/accounts",
+                {"cookie": "uid=952701; wps_sid=S952701", "label": "主号"},
+                headers=auth_hdr,
+            )
+        self.assertEqual(st, 200)
+        self.assertTrue(d_create["ok"])
+        acc_id = d_create["account"]["id"]
+
+        st, state_d, _, _ = self._req("GET", "/api/state", headers=auth_hdr)
+        self.assertEqual(st, 200)
+        acc = state_d["accounts"][0]
+        self.assertTrue(acc["vip_active"])
+        self.assertEqual(acc["vip_name"], "超级会员")
+        self.assertEqual(acc["vip_expire_date"], "2026-06-18")
+        self.assertEqual(acc["fragment_days"], 3)
+        self.assertEqual(acc["fragment_target"], 7)
+        self.assertEqual(acc["fragment_reward"], "超级会员1小时")
+        self.assertEqual(acc["month_expire"], 150)
+
+        with mock.patch.object(
+            wps_auth,
+            "normalize_and_extract_cookie",
+            return_value=(True, {"uid": "952701", "cookie": "uid=952701; wps_sid=S952701_NEW", "nickname": "测试昵称"}),
+        ), mock.patch.object(wps_api.WpsClient, "get_profile", return_value=fake_profile_updated):
+            st, d_same, _, _ = self._req(
+                "POST",
+                "/api/accounts",
+                {"cookie": "uid=952701; wps_sid=S952701_NEW", "label": "主号"},
+                headers=auth_hdr,
+            )
+            self.assertEqual(st, 200)
+            self.assertTrue(d_same["ok"])
+
+            st, d_put, _, _ = self._req(
+                "PUT",
+                f"/api/accounts/{acc_id}",
+                {"cookie": "uid=952701; wps_sid=S952701_NEW", "label": "主号更新"},
+                headers=auth_hdr,
+            )
+            self.assertEqual(st, 200)
+            self.assertTrue(d_put["ok"])
+
+        st, state_d2, _, _ = self._req("GET", "/api/state", headers=auth_hdr)
+        self.assertEqual(st, 200)
+        acc2 = state_d2["accounts"][0]
+        self.assertEqual(acc2["label"], "主号更新")
+        self.assertEqual(acc2["last_integral"], 2720)
+        self.assertEqual(acc2["fragment_days"], 5)
+        self.assertTrue(acc2["vip_active"])
+
+    def test_seventh_day_temp_vip_renewal_notification(self):
+        self._setup_and_login()
+
+        def _seed(c):
+            c["accounts"] = [
+                server._normalize_account({
+                    "id": "acc_7th",
+                    "label": "打卡号",
+                    "uid": "9002",
+                    "cookie": "uid=9002; wps_sid=S9002",
+                    "last_integral": 680,
+                })
+            ]
+            c["notify"] = {
+                "channel": "wecom",
+                "enabled": True,
+                "only_on_error": False,
+                "target": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=testkey7th",
+                "dingtalk_secret": "",
+            }
+
+        server.update_cfg(_seed)
+        sent_msgs = []
+
+        def _fake_send(ncfg, title, content):
+            sent_msgs.append((title, content))
+            return True, "ok"
+
+        with mock.patch.object(notifier, "send_notification", side_effect=_fake_send):
+            server._send_job_notification(
+                [{
+                    "id": "acc_7th",
+                    "label": "打卡号",
+                    "status": "ok",
+                    "integral": 680,
+                    "received_7th_vip": True,
+                    "month_expire": 0,
+                    "summary": "签到成功",
+                    "rewards": [],
+                }],
+                "每日自动签到",
+            )
+            server._send_job_notification(
+                [{
+                    "id": "acc_7th",
+                    "label": "打卡号",
+                    "status": "ok",
+                    "integral": 200,
+                    "received_7th_vip": True,
+                    "month_expire": 0,
+                    "summary": "签到成功",
+                    "rewards": [],
+                }],
+                "每日自动签到",
+            )
+
+        self.assertEqual(len(sent_msgs), 2)
+        self.assertIn("🎉 黄金续期提醒", sent_msgs[0][1])
+        self.assertIn("兑会员", sent_msgs[0][1])
+        self.assertIn("680 积分", sent_msgs[0][1])
+        self.assertNotIn("黄金续期提醒", sent_msgs[1][1])
+
+    def test_vip_mall_and_exchange_endpoints_auth_and_confirm(self):
+        auth_hdr = self._setup_and_login()
+
+        def _seed(c):
+            c["accounts"] = [
+                server._normalize_account({
+                    "id": "acc_vip",
+                    "label": "会员号",
+                    "uid": "9002",
+                    "cookie": "uid=9002; wps_sid=S9002",
+                    "last_integral": 2440,
+                })
+            ]
+
+        server.update_cfg(_seed)
+
+        # 未登录必须 401
+        self.assertEqual(self._req("GET", "/api/accounts/acc_vip/vip_mall")[0], 401)
+        self.assertEqual(self._req("POST", "/api/accounts/acc_vip/vip_exchange", body={"goods_id": 2581, "confirm": True})[0], 401)
+
+        # 未传 confirm=True 必须 400 拒绝
+        st_nc, d_nc, _, _ = self._req("POST", "/api/accounts/acc_vip/vip_exchange", body={"goods_id": 2581}, headers=auth_hdr)
+        self.assertEqual(st_nc, 400)
+        self.assertFalse(d_nc["ok"])
+
+        # 只读 /vip_mall 同步落盘会员态与 7 天打卡倒计时
+        fake_ov = {
+            "ok": True,
+            "integral": 2440,
+            "month_expire": 120,
+            "mall_url": wps_api.POINTS_MALL_DEFAULT_URL,
+            "vip_status": {"ok": True, "is_vip": True, "vip_name": "WPS 超级会员", "expire_date": "2027-01-20"},
+            "need_sms": False,
+            "need_sms_checked": True,
+            "need_sms_msg": "免短信验证",
+            "fragment_progress": {"found": True, "signed_days": 2, "target_days": 7, "remaining_days": 5, "reward_name": "临时超级会员"},
+            "goods": [{"goods_id": 2581, "name": "1个月WPS超级会员", "cost_rice": 1990, "cost_money": 0, "quota": 180, "member_limit": "20", "can_exchange_now": True, "disabled_reason": ""}],
+            "goods_ok": True,
+            "goods_msg": "",
+        }
+        with mock.patch.object(wps_api.WpsClient, "get_vip_mall_overview", return_value=fake_ov):
+            st_m, d_m, _, _ = self._req("GET", "/api/accounts/acc_vip/vip_mall", headers=auth_hdr)
+            self.assertEqual(st_m, 200)
+            self.assertEqual(d_m["fragment_progress"]["remaining_days"], 5)
+
+        st_s, d_s, _, _ = self._req("GET", "/api/state", headers=auth_hdr)
+        self.assertEqual(st_s, 200)
+        acc = d_s["accounts"][0]
+        self.assertTrue(acc["vip_active"])
+        self.assertEqual(acc["vip_expire_date"], "2027-01-20")
+        self.assertEqual(acc["fragment_days"], 2)
+        self.assertEqual(acc["fragment_target"], 7)
+
+        # 带 confirm=True 执行直兑并刷新积分
+        fake_ex = {
+            "ok": True,
+            "goods_id": 2581,
+            "goods_name": "1个月WPS超级会员",
+            "cost_rice": 1990,
+            "integral": 450,
+            "month_expire": 0,
+            "vip_status": {"ok": True, "is_vip": True, "vip_name": "WPS 超级会员", "expire_date": "2027-02-20"},
+            "msg": "兑换成功",
+        }
+        with mock.patch.object(wps_api.WpsClient, "exchange_vip_goods", return_value=fake_ex):
+            st_e, d_e, _, _ = self._req("POST", "/api/accounts/acc_vip/vip_exchange", body={"goods_id": 2581, "confirm": True}, headers=auth_hdr)
+            self.assertEqual(st_e, 200)
+            self.assertTrue(d_e["ok"])
+            self.assertEqual(d_e["integral"], 450)
+        self.assertEqual(server._find_account(server.load_cfg(), "acc_vip")["last_integral"], 450)
+
 
 class TestFrontendStaticAudit(unittest.TestCase):
     def test_no_root_absolute_api_or_image_paths_and_dom_ids_exist(self):
@@ -759,8 +1380,8 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
                     conn.close()
                     self.assertEqual(resp_in.status, 200)
 
-                    # 3d-2. 验证 config_callback 安全重置口令：重置后旧口令失效、新口令可登录
-                    env_cfg_pw = dict(base_env, wizard_port=str(port), wizard_password="ResetPassword999")
+                    # 3d-2. 验证 config_callback 安全重置口令（独立字段 wizard_reset_password，避免被平台回填安装口令）
+                    env_cfg_pw = dict(base_env, wizard_port=str(port), wizard_reset_password="ResetPassword999")
                     r_cfg_pw = subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_cfg_pw, capture_output=True, text=True)
                     self.assertEqual(r_cfg_pw.returncode, 0, r_cfg_pw.stderr)
                     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)

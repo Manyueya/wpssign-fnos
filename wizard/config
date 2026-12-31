@@ -25,7 +25,7 @@
             },
             {
                 "type": "password",
-                "field": "wizard_password",
+                "field": "wizard_reset_password",
                 "label": "重置 Web 访问口令（选填）",
                 "initValue": "",
                 "helpText": "留空表示保持当前口令不变；填写 6–128 位新口令后保存将立即重置访问口令并使旧登录态失效。",
