@@ -1,12 +1,22 @@
 #!/bin/bash
 umask 077
 
-### 安装后回调：校验 python3 运行环境、持久化自定义端口并写入初始 Web 访问口令哈希（绝不记录明文）
+### 安装后回调：校验 python3、持久化网关/独立端口模式，开启独立端口时强校验 Web 访问口令
 
 write_temp_log() {
     if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
         echo "$1" > "${TRIM_TEMP_LOGFILE}"
     fi
+}
+
+parse_bool_flag() {
+    local raw
+    raw="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    case "${raw}" in
+        1|true|yes|on|enabled) echo "1" ;;
+        0|false|no|off|disabled|"") echo "0" ;;
+        *) echo "0" ;;
+    esac
 }
 
 PYTHON_BIN="$(command -v python3 || true)"
@@ -24,6 +34,7 @@ if ! "${PYTHON_BIN}" -c "import sys; raise SystemExit(0 if sys.version_info >= (
     exit 1
 fi
 
+TCP_ENABLED="$(parse_bool_flag "${wizard_tcp_mode:-disabled}")"
 TARGET_PORT="${wizard_port:-${TRIM_SERVICE_PORT:-8393}}"
 if ! [[ "${TARGET_PORT}" =~ ^[0-9]+$ ]] || [ "${TARGET_PORT}" -lt 1024 ] || [ "${TARGET_PORT}" -gt 65535 ]; then
     write_temp_log "无效的服务端口号：${TARGET_PORT}（须为 1024–65535 之间的数字）。"
@@ -33,6 +44,31 @@ fi
 if [ -n "${TRIM_PKGVAR:-}" ]; then
     mkdir -p "${TRIM_PKGVAR}"
     chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+
+    HAS_EXISTING_PW=0
+    if [ -f "${TRIM_PKGVAR}/wps-config.json" ]; then
+        if "${PYTHON_BIN}" - "${TRIM_PKGVAR}/wps-config.json" <<'PY' >/dev/null 2>&1
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    a = d.get("auth") if isinstance(d, dict) else None
+    ok = isinstance(a, dict) and bool(a.get("enabled")) and bool(str(a.get("password_hash") or "").strip()) and bool(str(a.get("password_salt") or "").strip())
+    sys.exit(0 if ok else 1)
+except Exception:
+    sys.exit(1)
+PY
+        then
+            HAS_EXISTING_PW=1
+        fi
+    fi
+
+    if [ "${TCP_ENABLED}" = "1" ] && [ -z "${wizard_password:-}" ] && [ "${HAS_EXISTING_PW}" -eq 0 ]; then
+        write_temp_log "您已开启独立 TCP 端口直连，请同时设置 6–128 位 Web 访问口令以保障安全；如仅需飞牛统一网关内置打开，请选择「仅使用飞牛统一网关」。"
+        exit 1
+    fi
+
+    printf "%s\n" "${TCP_ENABLED}" > "${TRIM_PKGVAR}/tcp_enabled.conf"
+    chmod 600 "${TRIM_PKGVAR}/tcp_enabled.conf" 2>/dev/null || true
     printf "%s\n" "${TARGET_PORT}" > "${TRIM_PKGVAR}/port.conf"
     chmod 600 "${TRIM_PKGVAR}/port.conf" 2>/dev/null || true
 
@@ -44,7 +80,7 @@ if [ -n "${TRIM_PKGVAR:-}" ]; then
         fi
         # 通过环境变量传入明文口令（避免暴露在进程命令行），仅原子写入 PBKDF2-HMAC-SHA256 哈希
         if ! WPSSIGN_INIT_PW="${wizard_password}" WPSSIGN_CFG_PATH="${TRIM_PKGVAR}/wps-config.json" "${PYTHON_BIN}" - <<'PY'
-import hashlib, json, os, secrets
+import datetime, hashlib, json, os, secrets
 
 pw = os.environ.get("WPSSIGN_INIT_PW", "")
 cfg_path = os.environ.get("WPSSIGN_CFG_PATH", "")
@@ -54,19 +90,40 @@ if not (6 <= len(pw) <= 128) or not cfg_path:
 data = {}
 if os.path.exists(cfg_path):
     try:
-        with open(cfg_path, encoding="utf-8") as f:
-            loaded = json.load(f)
-            if isinstance(loaded, dict):
-                data = loaded
-    except Exception:
-        data = {}
+        fsize = os.path.getsize(cfg_path)
+    except OSError:
+        fsize = 0
+    if fsize > 0:
+        try:
+            with open(cfg_path, encoding="utf-8") as f:
+                loaded = json.load(f)
+            if not isinstance(loaded, dict):
+                raise ValueError("root not dict")
+            data = loaded
+        except Exception:
+            try:
+                with open(cfg_path, "rb") as rf:
+                    raw_bytes = rf.read()
+                ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+                bak = f"{cfg_path}.corrupt.{ts}.{secrets.token_hex(2)}.bak"
+                bfd = os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(bfd, "wb") as bf:
+                    bf.write(raw_bytes)
+                    bf.flush()
+                    os.fsync(bf.fileno())
+                os.chmod(bak, 0o600)
+            except OSError:
+                pass
+            data = {}
 
+prev_auth = data.get("auth") if isinstance(data.get("auth"), dict) else {}
 salt = secrets.token_hex(16)
 dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), bytes.fromhex(salt), 200000).hex()
 data["auth"] = {
     "enabled": True,
     "password_hash": dk,
     "password_salt": salt,
+    "gateway_require_password": bool(prev_auth.get("gateway_require_password")),
 }
 
 tmp = f"{cfg_path}.tmp.{os.getpid()}.{secrets.token_hex(4)}"

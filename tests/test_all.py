@@ -22,6 +22,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -235,6 +237,30 @@ class TestWpsApiLogic(unittest.TestCase):
         self.assertFalse(wps_api.is_safe_wps_portal_url("http://personal-act.wps.cn/rubik2/portal/HD1/YM1"))
         self.assertFalse(wps_api.is_safe_wps_portal_url("https://evil.example.com/rubik2/portal/HD1/YM1"))
         self.assertFalse(wps_api.is_safe_wps_portal_url("javascript:alert(1)"))
+
+        # 校验全局请求与跨站重定向安全白名单（禁止跨站/降级 HTTP 重定向带出 Cookie）
+        self.assertTrue(wps_api.is_official_wps_https_url("https://personal-act.wps.cn/api/v1"))
+        self.assertTrue(wps_api.is_official_wps_https_url("https://lingxi.kdocs.cn/api/public/v1/tasks"))
+        self.assertFalse(wps_api.is_official_wps_https_url("http://personal-act.wps.cn/api/v1"))
+        self.assertFalse(wps_api.is_official_wps_https_url("https://evil-wps.cn/api"))
+        self.assertFalse(wps_api.is_official_wps_https_url("https://wps.cn.evil.com/api"))
+        self.assertFalse(wps_api.is_official_wps_https_url("https://personal-act.wps.cn:8443/api"))
+
+        rh = wps_api._SafeWpsRedirectHandler()
+        orig_req = urllib.request.Request(
+            "https://personal-act.wps.cn/rubik2/test",
+            headers={"Cookie": "wps_sid=V02S_secret"},
+        )
+        ok_redir = rh.redirect_request(orig_req, None, 302, "Found", {}, "/rubik2/next")
+        self.assertIsNotNone(ok_redir)
+        with self.assertRaises(urllib.error.HTTPError):
+            rh.redirect_request(orig_req, None, 302, "Found", {}, "https://evil.example.com/steal")
+        with self.assertRaises(urllib.error.HTTPError):
+            rh.redirect_request(orig_req, None, 302, "Found", {}, "http://personal-act.wps.cn/downgrade")
+
+        client_guard = wps_api.WpsClient("uid=12345; wps_sid=V02S_dummy", user_id=12345, sleep_fn=lambda _: None)
+        with self.assertRaises(wps_api.WpsError):
+            client_guard._request("GET", "https://evil.example.com/steal")
 
         client = wps_api.WpsClient("uid=12345; wps_sid=V02S_dummy", user_id=12345, sleep_fn=lambda _: None)
         fake_tiance = (
@@ -1240,6 +1266,22 @@ class TestFrontendStaticAudit(unittest.TestCase):
         missing = sorted(js_refs - html_ids)
         self.assertEqual(missing, [], f"JS 引用了不存在的 DOM ID：{missing}")
 
+        # 校验 P1/P2 新增主题切换、紧凑视口、单账号暂停、运行自检及统一请求/卸载回收关键钩子存在
+        for marker in ("wpssign_theme", "seg-3", ':root[data-theme="dark"]', "max-height:700px", "toggle-auto", "runtimeDiagLine", "pagehide", "keepalive: true"):
+            self.assertIn(marker, html, f"前端缺少关键标记：{marker}")
+        self.assertNotIn('fetch("./api/changelog"', html, "changelog 应统一通过 apiRequest 请求以复用 401/403 处理")
+
+        # 校验内置窗口紧凑媒体查询位于基础样式之后，防止同优先级被覆盖
+        style_m = re.search(r"<style>(.*?)</style>", html, re.S)
+        self.assertIsNotNone(style_m)
+        css = style_m.group(1)
+        compact_pos = css.find("@media (min-width:601px) and (max-height:700px)")
+        self.assertGreater(compact_pos, 0)
+        for base_rule in (".app{", ".topbar{", ".sec-hd{", ".acc-card{", ".task-row{", ".foot{"):
+            base_pos = css.find(base_rule)
+            self.assertGreater(base_pos, 0, f"缺少基础样式：{base_rule}")
+            self.assertGreater(compact_pos, base_pos, f"紧凑媒体查询必须位于 {base_rule} 之后，否则会被覆盖")
+
         # 若系统安装了 node，校验内联脚本语法
         if shutil.which("node"):
             with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
@@ -1252,7 +1294,392 @@ class TestFrontendStaticAudit(unittest.TestCase):
                 os.unlink(js_path)
 
 
+class TestUnifiedGatewayAndDualMode(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="wpssign_gw_")
+        self.cfg_path = os.path.join(self.tmpdir, "wps-config.json")
+        self.sock_path = os.path.join(self.tmpdir, "app.sock")
+        server.GATEWAY_PREFIX = "/app/wpssign"
+        server.TCP_RUNTIME_ENABLED = True
+        server.TCP_RUNTIME_PORT = _find_free_port()
+        server.init_runtime(self.cfg_path)
+
+        self.gw_srv = server.ReusableThreadingUnixHTTPServer(self.sock_path, server.Handler)
+        self.tcp_srv = server.ReusableThreadingHTTPServer(("127.0.0.1", server.TCP_RUNTIME_PORT), server.Handler)
+        self.t_gw = threading.Thread(target=self.gw_srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        self.t_tcp = threading.Thread(target=self.tcp_srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        self.t_gw.start()
+        self.t_tcp.start()
+
+    def tearDown(self):
+        server._stop_event.set()
+        for srv in (self.gw_srv, self.tcp_srv):
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+            try:
+                srv.server_close()
+            except Exception:
+                pass
+        if server._qr_manager is not None:
+            server._qr_manager.shutdown()
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _unix_req(self, method: str, path: str, body=None, headers=None):
+        hdrs = {"Host": "fnos.local", "Connection": "close"}
+        if headers:
+            hdrs.update(headers)
+        raw_body = b""
+        if body is not None:
+            raw_body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+            hdrs["Content-Length"] = str(len(raw_body))
+        head = f"{method} {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in hdrs.items()) + "\r\n"
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(4.0)
+        try:
+            s.connect(self.sock_path)
+            s.sendall(head.encode("utf-8") + raw_body)
+            chunks = []
+            while True:
+                buf = s.recv(8192)
+                if not buf:
+                    break
+                chunks.append(buf)
+        finally:
+            s.close()
+        raw = b"".join(chunks)
+        sep = raw.find(b"\r\n\r\n")
+        head_lines = raw[:sep].decode("utf-8", errors="replace").split("\r\n")
+        status = int(head_lines[0].split(" ", 2)[1])
+        resp_hdrs = {}
+        cookies = []
+        for ln in head_lines[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                lk = k.strip().lower()
+                if lk == "set-cookie":
+                    cookies.append(v.strip())
+                resp_hdrs[lk] = v.strip()
+        resp_body = raw[sep + 4:].decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(resp_body) if resp_body.strip() else {}
+        except Exception:
+            parsed = resp_body
+        return status, parsed, resp_hdrs, cookies
+
+    def _tcp_req(self, method: str, path: str, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", server.TCP_RUNTIME_PORT, timeout=4)
+        hdrs = dict(headers or {})
+        raw = None
+        if body is not None:
+            raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+        conn.request(method, path, body=raw, headers=hdrs)
+        resp = conn.getresponse()
+        txt = resp.read().decode("utf-8", errors="replace")
+        conn.close()
+        try:
+            parsed = json.loads(txt) if txt.strip() else {}
+        except Exception:
+            parsed = txt
+        return resp.status, parsed
+
+    def test_unified_gateway_unix_socket_admin_sso_and_non_admin_403(self):
+        # 1. 不带尾斜杠的 /app/wpssign 自动 302 跳转到 /app/wpssign/
+        st, _, hdrs, _ = self._unix_req("GET", "/app/wpssign")
+        self.assertEqual(st, 302)
+        self.assertEqual(hdrs.get("location"), "/app/wpssign/")
+
+        # 2. 健康检查无需鉴权即可通过 Unix Socket 返回
+        st, hdata, _, _ = self._unix_req("GET", "/app/wpssign/api/health")
+        self.assertEqual(st, 200)
+        self.assertEqual(hdata["app"], "wpssign")
+        self.assertTrue(hdata["via_gateway"])
+
+        # 3. 飞牛管理员头（X-Trim-Userid + X-Trim-Isadmin: true）直接免口令放行
+        admin_hdrs = {
+            "X-Trim-Userid": "1000",
+            "X-Trim-Username": "nas_admin",
+            "X-Trim-Isadmin": "true",
+        }
+        st, st_d, _, _ = self._unix_req("GET", "/app/wpssign/api/auth/status", headers=admin_hdrs)
+        self.assertEqual(st, 200)
+        self.assertTrue(st_d["via_gateway"])
+        self.assertTrue(st_d["gateway_admin"])
+        self.assertTrue(st_d["authenticated"])
+        self.assertFalse(st_d["gateway_require_password"])
+
+        st, state_d, _, _ = self._unix_req("GET", "/app/wpssign/api/state", headers=admin_hdrs)
+        self.assertEqual(st, 200)
+        self.assertTrue(state_d["ok"])
+        self.assertEqual(state_d["gateway_user"], "nas_admin")
+
+        # 4. 非管理员或缺少 UID 一律 403 拦截（包含 auth/status、state 与写接口）
+        for bad_hdrs in (
+            {"X-Trim-Userid": "1001", "X-Trim-Username": "guest", "X-Trim-Isadmin": "false"},
+            {"X-Trim-Isadmin": "true"},
+            {},
+        ):
+            st_a, d_a, _, _ = self._unix_req("GET", "/app/wpssign/api/auth/status", headers=bad_hdrs)
+            self.assertEqual(st_a, 403)
+            self.assertTrue(d_a.get("forbidden"))
+            st_s, d_s, _, _ = self._unix_req("GET", "/app/wpssign/api/state", headers=bad_hdrs)
+            self.assertEqual(st_s, 403)
+            self.assertTrue(d_s.get("forbidden"))
+            st_p, d_p, _, _ = self._unix_req("POST", "/app/wpssign/api/settings", body={"retry_count": 1}, headers=bad_hdrs)
+            self.assertEqual(st_p, 403)
+            self.assertTrue(d_p.get("forbidden"))
+
+        # 5. 模拟真实飞牛 Nginx 重写 Host=localhost 后的同源 POST（Sec-Fetch-Site: same-origin 放行，cross-site 拦截）
+        gw_same_origin = dict(
+            admin_hdrs,
+            Host="localhost",
+            Origin="http://192.168.123.96:5666",
+            Referer="http://192.168.123.96:5666/app/wpssign/",
+            **{"Sec-Fetch-Site": "same-origin"},
+        )
+        st_w_ok, d_w_ok, _, _ = self._unix_req("POST", "/app/wpssign/api/settings", body={"retry_count": 2}, headers=gw_same_origin)
+        self.assertEqual(st_w_ok, 200, d_w_ok)
+
+        gw_cross_site = dict(
+            admin_hdrs,
+            Host="localhost",
+            Origin="https://evil.example.com",
+            **{"Sec-Fetch-Site": "cross-site"},
+        )
+        st_w_bad, _, _, _ = self._unix_req("POST", "/app/wpssign/api/settings", body={"retry_count": 1}, headers=gw_cross_site)
+        self.assertEqual(st_w_bad, 403)
+
+    def test_tcp_never_trusts_spoofed_gateway_headers(self):
+        spoof = {
+            "X-Trim-Userid": "1000",
+            "X-Trim-Username": "admin",
+            "X-Trim-Isadmin": "true",
+        }
+        st, d = self._tcp_req("GET", "/api/state", headers=spoof)
+        self.assertEqual(st, 401)
+        self.assertTrue(d.get("auth_required"))
+        self.assertFalse(d.get("via_gateway"))
+
+        st2, d2 = self._tcp_req("GET", "/api/auth/status", headers=spoof)
+        self.assertEqual(st2, 200)
+        self.assertFalse(d2["via_gateway"])
+        self.assertFalse(d2["authenticated"])
+
+    def test_gateway_secondary_password_toggle_preserves_tcp_protection(self):
+        admin_hdrs = {
+            "X-Trim-Userid": "1000",
+            "X-Trim-Username": "nas_admin",
+            "X-Trim-Isadmin": "true",
+        }
+        # 1. 网关管理员未设口令时直接请求开启二次口令 -> 提示先设口令
+        st, d, _, _ = self._unix_req(
+            "POST",
+            "/app/wpssign/api/auth/password",
+            body={"action": "gateway_policy", "require_password": True},
+            headers=admin_hdrs,
+        )
+        self.assertEqual(st, 400)
+        self.assertTrue(d.get("need_password"))
+
+        # 2. 一步设置口令并开启网关二次口令保护，返回合法 Cookie（Path=/app/wpssign）
+        st, d, _, cookies = self._unix_req(
+            "POST",
+            "/app/wpssign/api/auth/password",
+            body={"action": "gateway_policy", "require_password": True, "new_password": "GwSecPassword2026"},
+            headers=admin_hdrs,
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(d["gateway_require_password"])
+        self.assertTrue(cookies and "Path=/app/wpssign" in cookies[0])
+        sess_cookie = cookies[0].split(";", 1)[0]
+
+        # 3. 开启后不带 Cookie 访问网关必须返回 401
+        st_no_ck, d_no_ck, _, _ = self._unix_req("GET", "/app/wpssign/api/state", headers=admin_hdrs)
+        self.assertEqual(st_no_ck, 401)
+        self.assertTrue(d_no_ck.get("auth_required"))
+
+        # 4. 携带新 Cookie（即使后面跟着旧 Path=/ 失效同名 Cookie）也能正确通过，随后关闭二次口令恢复免密
+        auth_admin_hdrs = dict(admin_hdrs, Cookie=f"{sess_cookie}; wpssign_session=stale_old_root_token")
+        st_ok, _, _, _ = self._unix_req("GET", "/app/wpssign/api/state", headers=auth_admin_hdrs)
+        self.assertEqual(st_ok, 200)
+
+        st_off, d_off, _, _ = self._unix_req(
+            "POST",
+            "/app/wpssign/api/auth/password",
+            body={"action": "gateway_policy", "require_password": False},
+            headers=auth_admin_hdrs,
+        )
+        self.assertEqual(st_off, 200)
+        self.assertFalse(d_off["gateway_require_password"])
+
+        # 5. 网关恢复免密直通，但独立 TCP 端口仍严格要求口令（未登录 401）
+        st_sso, _, _, _ = self._unix_req("GET", "/app/wpssign/api/state", headers=admin_hdrs)
+        self.assertEqual(st_sso, 200)
+
+        st_tcp_un, _ = self._tcp_req("GET", "/api/state")
+        self.assertEqual(st_tcp_un, 401)
+        st_tcp_login, d_tcp_login = self._tcp_req("POST", "/api/auth/login", body={"password": "GwSecPassword2026"})
+        self.assertEqual(st_tcp_login, 200)
+        self.assertTrue(d_tcp_login["authenticated"])
+
+    def test_p1_p2_account_pause_https_cookie_and_runtime_diag(self):
+        admin_hdrs = {
+            "X-Trim-Userid": "1000",
+            "X-Trim-Username": "nas_admin",
+            "X-Trim-Isadmin": "true",
+        }
+        # 1. HTTPS Cookie 识别（X-Forwarded-Proto / X-Forwarded-Scheme / Origin / Referer）
+        _, ck_xfp = server._build_session_cookie_header("tok1", {"X-Forwarded-Proto": "https"}, cookie_path="/app/wpssign")
+        _, ck_xfs = server._build_session_cookie_header("tok2", {"X-Forwarded-Scheme": "https"}, cookie_path="/app/wpssign")
+        _, ck_org = server._build_session_cookie_header("tok3", {"Origin": "https://nas.example.com"}, cookie_path="/app/wpssign")
+        _, ck_ref = server._build_session_cookie_header("tok4", {"Referer": "https://nas.example.com/app/wpssign/"}, cookie_path="/app/wpssign")
+        _, ck_http = server._build_session_cookie_header(
+            "tok5",
+            {"Origin": "http://192.168.123.96:8393", "Referer": "https://docs.example.com/"},
+            cookie_path="/",
+        )
+        for ck in (ck_xfp, ck_xfs, ck_org, ck_ref):
+            self.assertIn("; Secure", ck)
+        self.assertNotIn("; Secure", ck_http)
+
+        # 2. /api/state 返回 gateway_prefix 与调度心跳字段
+        server._touch_scheduler_heartbeat()
+        st, state_d, _, _ = self._unix_req("GET", "/app/wpssign/api/state", headers=admin_hdrs)
+        self.assertEqual(st, 200)
+        self.assertEqual(state_d.get("gateway_prefix"), "/app/wpssign")
+        self.assertTrue(bool(state_d.get("scheduler_heartbeat")))
+
+        # 3. 写入两个账号，测试单账号暂停/恢复自动签到与 _auto_tick 跳过逻辑
+        def _seed(c):
+            c["auto_sign"] = True
+            c["auto_time"] = "00:00"
+            c["accounts"] = [
+                server._normalize_account({"id": "acc_paused", "label": "暂停号", "uid": "1001", "cookie": "wps_sid=a; uid=1001", "valid": True}),
+                server._normalize_account({"id": "acc_active", "label": "正常号", "uid": "1002", "cookie": "wps_sid=b; uid=1002", "valid": True}),
+            ]
+
+        server.update_cfg(_seed)
+
+        # 非布尔值被拒绝
+        st_bad, _, _, _ = self._unix_req(
+            "PUT",
+            "/app/wpssign/api/accounts/acc_paused",
+            body={"auto_enabled": "false"},
+            headers=admin_hdrs,
+        )
+        self.assertEqual(st_bad, 400)
+
+        # 暂停 acc_paused 自动签到
+        st_p, d_p, _, _ = self._unix_req(
+            "PUT",
+            "/app/wpssign/api/accounts/acc_paused",
+            body={"auto_enabled": False},
+            headers=admin_hdrs,
+        )
+        self.assertEqual(st_p, 200)
+        self.assertFalse(d_p["account"]["auto_enabled"])
+        self.assertIn("已暂停", d_p["msg"])
+
+        # _auto_tick 仅调度未暂停的 acc_active
+        called_ids = []
+
+        def _fake_run(job_id, account_ids, trigger, notify_title=""):
+            called_ids.extend(account_ids)
+            return [{"id": aid, "status": "ok", "label": aid} for aid in account_ids]
+
+        orig_jitter = server.AUTO_JITTER_MAX_SECONDS
+        server.AUTO_JITTER_MAX_SECONDS = 0
+        with server._jitter_lock:
+            server._daily_jitter_date = ""
+            server._daily_jitter_sec = 0
+        try:
+            with mock.patch.object(server, "_run_checkin_job_sync", side_effect=_fake_run):
+                server._auto_tick()
+        finally:
+            server.AUTO_JITTER_MAX_SECONDS = orig_jitter
+        self.assertEqual(called_ids, ["acc_active"])
+
+        # 当全部账号均暂停时，_compute_next_run_text 给出准确提示
+        st_p2, _, _, _ = self._unix_req(
+            "PUT",
+            "/app/wpssign/api/accounts/acc_active",
+            body={"auto_enabled": False},
+            headers=admin_hdrs,
+        )
+        self.assertEqual(st_p2, 200)
+        self.assertEqual(server._compute_next_run_text(server.load_cfg()), "所有账号已暂停自动签到")
+
+        # 恢复 acc_paused 自动签到
+        st_r, d_r, _, _ = self._unix_req(
+            "PUT",
+            "/app/wpssign/api/accounts/acc_paused",
+            body={"auto_enabled": True},
+            headers=admin_hdrs,
+        )
+        self.assertEqual(st_r, 200)
+        self.assertTrue(d_r["account"]["auto_enabled"])
+        self.assertIn("已恢复", d_r["msg"])
+
+    def test_corrupt_config_auto_backup_preserves_original_bytes(self):
+        # 模拟磁盘上存在非空但损坏的 wps-config.json，初始化与写入时必须先自动留存 0600 备份而非直接抹除
+        corrupt_dir = tempfile.mkdtemp(prefix="wpssign_corrupt_")
+        try:
+            bad_cfg = os.path.join(corrupt_dir, "wps-config.json")
+            bad_payload = '{"accounts": [{"uid": "888888", "label": "珍贵账号", '  # 截断损坏 JSON
+            with open(bad_cfg, "w", encoding="utf-8") as bf:
+                bf.write(bad_payload)
+            os.chmod(bad_cfg, 0o600)
+
+            server.reset_cfg_cache()
+            old_cfg_file = server.CONFIG_FILE
+            try:
+                server.CONFIG_FILE = bad_cfg
+                loaded = server.load_cfg()
+                self.assertEqual(loaded["accounts"], [])
+                server.update_cfg(lambda c: c.update({"auto_time": "08:15"}))
+            finally:
+                server.CONFIG_FILE = old_cfg_file
+                server.reset_cfg_cache()
+
+            baks = [fn for fn in os.listdir(corrupt_dir) if fn.startswith("wps-config.json.corrupt.") and fn.endswith(".bak")]
+            self.assertEqual(len(baks), 1, f"未生成损坏配置备份：{os.listdir(corrupt_dir)}")
+            bak_full = os.path.join(corrupt_dir, baks[0])
+            self.assertEqual(os.stat(bak_full).st_mode & 0o777, 0o600)
+            with open(bak_full, encoding="utf-8") as rf:
+                self.assertEqual(rf.read(), bad_payload)
+        finally:
+            shutil.rmtree(corrupt_dir, ignore_errors=True)
+
+
 class TestFpkBuildAndLifecycle(unittest.TestCase):
+    @staticmethod
+    def _unix_get_json(sock_path: str, req_path: str, headers: dict = None):
+        hdrs = {"Host": "fnos.local", "Connection": "close"}
+        if headers:
+            hdrs.update(headers)
+        raw_req = (f"GET {req_path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in hdrs.items()) + "\r\n").encode("utf-8")
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(3.0)
+        try:
+            s.connect(sock_path)
+            s.sendall(raw_req)
+            chunks = []
+            while True:
+                b = s.recv(4096)
+                if not b:
+                    break
+                chunks.append(b)
+        finally:
+            s.close()
+        raw = b"".join(chunks)
+        sep = raw.find(b"\r\n\r\n")
+        status = int(raw[:sep].decode("utf-8").split("\r\n", 1)[0].split(" ", 2)[1])
+        body = json.loads(raw[sep + 4:].decode("utf-8"))
+        return status, body
+
     def test_build_fpk_and_lifecycle_including_port_conflict(self):
         # 1. 执行打包脚本
         proc = subprocess.run(
@@ -1266,18 +1693,19 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
         fpk_path = os.path.join(os.path.dirname(REPO_ROOT), "wpssign.fpk")
         self.assertTrue(os.path.isfile(fpk_path))
 
-        # 2. 校验包内不含 tests/ 或 .github/，且 wizard/upgrade 不含 wizard_port，manifest checkport=false
+        # 2. 校验包内不含 tests/ 或 .github/，manifest 声明 os_min_version=1.1.3100 且 ui/config 为统一网关 iframe
         with tarfile.open(fpk_path, "r:gz") as tf:
             outer_names = tf.getnames()
             for bad in ("tests", ".github"):
                 self.assertFalse(any(n == bad or n.startswith(bad + "/") for n in outer_names))
             manifest_txt = tf.extractfile("manifest").read().decode("utf-8")
             self.assertIn("checkport             = false", manifest_txt)
+            self.assertIn("os_min_version        = 1.1.3100", manifest_txt)
             self.assertIn("distributor_url", manifest_txt)
             upg_wiz = json.loads(tf.extractfile("wizard/upgrade").read().decode("utf-8"))
             self.assertFalse(any(it.get("field") == "wizard_port" for st in upg_wiz for it in st.get("items", [])))
 
-            # 3. 模拟隔离安装目录跑全生命周期
+            # 3. 模拟隔离安装目录跑 v1.3.0 双模全生命周期
             sandbox = tempfile.mkdtemp(prefix="wpssign_life_")
             try:
                 pkg_dest = os.path.join(sandbox, "target")
@@ -1298,6 +1726,7 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
                         self.assertFalse(im.name.startswith(("tests/", ".github/")))
                     itf.extractall(pkg_dest)
 
+                sock_path = os.path.join(pkg_dest, "app.sock")
                 port = _find_free_port()
                 temp_log = os.path.join(sandbox, "temp.log")
                 base_env = os.environ.copy()
@@ -1308,59 +1737,81 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
                     "TRIM_TEMP_LOGFILE": temp_log,
                 })
 
-                # 3a. install_callback 写入自定义端口与初始访问口令哈希（绝不留明文）
-                env_inst = dict(base_env, wizard_port=str(port), wizard_password="InitPassword2026")
-                r_inst = subprocess.run([os.path.join(cmd_dir, "install_callback")], env=env_inst, capture_output=True, text=True)
+                # 3a. 负向检查：安装时勾选开启独立 TCP 端口但未填口令必须被拒绝
+                env_bad_inst = dict(base_env, wizard_tcp_mode="enabled", wizard_port=str(port), wizard_password="")
+                r_bad_inst = subprocess.run([os.path.join(cmd_dir, "install_callback")], env=env_bad_inst, capture_output=True, text=True)
+                self.assertNotEqual(r_bad_inst.returncode, 0)
+
+                # 3b. 默认全新安装：仅飞牛统一网关（wizard_tcp_mode=disabled，无需填口令，零端口占用）
+                env_gw_inst = dict(base_env, wizard_tcp_mode="disabled", wizard_port=str(port), wizard_password="")
+                r_inst = subprocess.run([os.path.join(cmd_dir, "install_callback")], env=env_gw_inst, capture_output=True, text=True)
                 self.assertEqual(r_inst.returncode, 0, r_inst.stderr)
+                with open(os.path.join(pkg_var, "tcp_enabled.conf"), encoding="utf-8") as tf_c:
+                    self.assertEqual(tf_c.read().strip(), "0")
                 with open(os.path.join(pkg_var, "port.conf"), encoding="utf-8") as pf:
                     self.assertEqual(pf.read().strip(), str(port))
-                cfg_file = os.path.join(pkg_var, "wps-config.json")
-                with open(cfg_file, encoding="utf-8") as cf:
-                    cfg_raw = cf.read()
-                self.assertNotIn("InitPassword2026", cfg_raw)
-                cfg_obj = json.loads(cfg_raw)
-                self.assertTrue(cfg_obj["auth"]["enabled"])
-                self.assertEqual(len(cfg_obj["auth"]["password_hash"]), 64)
-                self.assertEqual(os.stat(cfg_file).st_mode & 0o777, 0o600)
 
-                # 3b. upgrade_callback 不传 wizard_port，必须保留用户自定义端口
-                r_upg = subprocess.run([os.path.join(cmd_dir, "upgrade_callback")], env=base_env, capture_output=True, text=True)
+                # 3c. 升级回调：即使平台注入陈旧 wizard_port 环境变量，也必须保留原 port.conf；支持升级向导选择保留或关闭独立端口
+                os.unlink(os.path.join(pkg_var, "tcp_enabled.conf"))
+                env_upg_keep_tcp = dict(base_env, wizard_port="8393", wizard_tcp_mode="enabled")
+                self.assertEqual(subprocess.run([os.path.join(cmd_dir, "upgrade_callback")], env=env_upg_keep_tcp).returncode, 0)
+                with open(os.path.join(pkg_var, "port.conf"), encoding="utf-8") as pf:
+                    self.assertEqual(pf.read().strip(), str(port))
+                with open(os.path.join(pkg_var, "tcp_enabled.conf"), encoding="utf-8") as tf_c:
+                    self.assertEqual(tf_c.read().strip(), "1")
+
+                env_upg_default_gw = dict(base_env, wizard_port="8393", wizard_tcp_mode="disabled")
+                r_upg = subprocess.run([os.path.join(cmd_dir, "upgrade_callback")], env=env_upg_default_gw, capture_output=True, text=True)
                 self.assertEqual(r_upg.returncode, 0, r_upg.stderr)
                 with open(os.path.join(pkg_var, "port.conf"), encoding="utf-8") as pf:
                     self.assertEqual(pf.read().strip(), str(port))
+                with open(os.path.join(pkg_var, "tcp_enabled.conf"), encoding="utf-8") as tf_c:
+                    self.assertEqual(tf_c.read().strip(), "0")
 
-                # 3c. 端口冲突负向测试：先占用端口，cmd/main start 必须返回非 0 并写明确报错
-                blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                blocker.bind(("127.0.0.1", port))
-                blocker.listen(1)
+                # 3d. 纯网关模式启动（即使外部残留陈旧 wizard_tcp_mode=enabled / wizard_port=8393 环境变量，也以落盘文件为准）：仅创建 app.sock，不占 TCP 端口
+                env_stale_start = dict(base_env, wizard_tcp_mode="enabled", wizard_port="8393")
+                r_start_gw = subprocess.run([os.path.join(cmd_dir, "main"), "start"], env=env_stale_start, capture_output=True, text=True)
+                self.assertEqual(r_start_gw.returncode, 0, f"网关模式启动失败：{r_start_gw.stdout} {r_start_gw.stderr}")
                 try:
-                    r_conflict = subprocess.run([os.path.join(cmd_dir, "main"), "start"], env=base_env, capture_output=True, text=True)
-                    self.assertNotEqual(r_conflict.returncode, 0, "端口被占时 cmd/main start 绝不能返回 0")
-                    r_st_conflict = subprocess.run([os.path.join(cmd_dir, "main"), "status"], env=base_env)
-                    self.assertEqual(r_st_conflict.returncode, 3)
-                    with open(temp_log, encoding="utf-8") as lf:
-                        err_txt = lf.read()
-                    self.assertIn("已被其他服务占用", err_txt)
-                finally:
-                    blocker.close()
+                    self.assertEqual(subprocess.run([os.path.join(cmd_dir, "main"), "status"], env=base_env).returncode, 0)
+                    self.assertTrue(os.path.exists(sock_path))
+                    # 确认 TCP 端口确实未监听
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                        self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
+                    st_h, d_h = self._unix_get_json(sock_path, "/app/wpssign/api/health")
+                    self.assertEqual(st_h, 200)
+                    self.assertFalse(d_h["tcp_enabled"])
+                    st_s, d_s = self._unix_get_json(
+                        sock_path,
+                        "/app/wpssign/api/state",
+                        {"X-Trim-Userid": "1000", "X-Trim-Username": "admin", "X-Trim-Isadmin": "true"},
+                    )
+                    self.assertEqual(st_s, 200)
+                    self.assertTrue(d_s["ok"])
 
-                # 3d. 释放端口后正常 start -> status(0) -> /api/health -> config_callback 冲突保护 -> stop -> status(3)
-                r_start = subprocess.run([os.path.join(cmd_dir, "main"), "start"], env=base_env, capture_output=True, text=True)
-                self.assertEqual(r_start.returncode, 0, f"启动失败：{r_start.stdout} {r_start.stderr}")
-                try:
-                    r_st_on = subprocess.run([os.path.join(cmd_dir, "main"), "status"], env=base_env)
-                    self.assertEqual(r_st_on.returncode, 0)
+                    # 3e. config_callback 尝试开启独立端口但不设口令 -> 必须拒绝且保持原服务运行
+                    env_cfg_nopw = dict(base_env, wizard_tcp_mode="enabled", wizard_port=str(port), wizard_reset_password="")
+                    r_cfg_nopw = subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_cfg_nopw, capture_output=True, text=True)
+                    self.assertNotEqual(r_cfg_nopw.returncode, 0)
+                    self.assertEqual(subprocess.run([os.path.join(cmd_dir, "main"), "status"], env=base_env).returncode, 0)
 
-                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-                    conn.request("GET", "/api/health")
-                    resp = conn.getresponse()
-                    h_data = json.loads(resp.read().decode("utf-8"))
-                    conn.close()
-                    self.assertEqual(resp.status, 200)
-                    self.assertEqual(h_data["app"], "wpssign")
+                    # 3f. config_callback 开启独立端口 + 设置口令 -> 双监听均就绪且 TCP 强制口令
+                    env_cfg_on = dict(
+                        base_env,
+                        wizard_tcp_mode="enabled",
+                        wizard_port=str(port),
+                        wizard_pw_action="reset",
+                        wizard_reset_password="InitPassword2026",
+                    )
+                    r_cfg_on = subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_cfg_on, capture_output=True, text=True)
+                    self.assertEqual(r_cfg_on.returncode, 0, r_cfg_on.stderr)
 
-                    # 3d-1. 验证默认强制开启鉴权：未登录访问 /api/state 返回 401，用向导初始口令登录返回 200
+                    cfg_file = os.path.join(pkg_var, "wps-config.json")
+                    with open(cfg_file, encoding="utf-8") as cf:
+                        cfg_raw = cf.read()
+                    self.assertNotIn("InitPassword2026", cfg_raw)
+                    self.assertEqual(os.stat(cfg_file).st_mode & 0o777, 0o600)
+
                     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
                     conn.request("GET", "/api/state")
                     resp_un = conn.getresponse()
@@ -1376,76 +1827,118 @@ class TestFpkBuildAndLifecycle(unittest.TestCase):
                         headers={"Content-Type": "application/json"},
                     )
                     resp_in = conn.getresponse()
+                    sess_hdr = resp_in.getheader("Set-Cookie") or ""
                     resp_in.read()
                     conn.close()
                     self.assertEqual(resp_in.status, 200)
 
-                    # 3d-2. 验证 config_callback 安全重置口令（独立字段 wizard_reset_password，避免被平台回填安装口令）
-                    env_cfg_pw = dict(base_env, wizard_port=str(port), wizard_reset_password="ResetPassword999")
-                    r_cfg_pw = subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_cfg_pw, capture_output=True, text=True)
-                    self.assertEqual(r_cfg_pw.returncode, 0, r_cfg_pw.stderr)
+                    # 3f-2. 用户在 Web 端修改新口令后，飞牛「应用配置」再次打开调整端口并自动回填上次旧口令时，绝不能误覆盖 Web 新口令
+                    sess_ck = sess_hdr.split(";", 1)[0]
                     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
                     conn.request(
                         "POST",
-                        "/api/auth/login",
-                        body=json.dumps({"password": "InitPassword2026"}).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
+                        "/api/auth/password",
+                        body=json.dumps({
+                            "action": "set",
+                            "current_password": "InitPassword2026",
+                            "new_password": "WebUpdatedPassword888",
+                        }).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "Cookie": sess_ck},
                     )
-                    r_old = conn.getresponse()
-                    r_old.read()
+                    resp_chg = conn.getresponse()
+                    resp_chg.read()
                     conn.close()
-                    self.assertEqual(r_old.status, 401)
+                    self.assertEqual(resp_chg.status, 200)
+
+                    # 情形 A：默认 wizard_pw_action=keep，即使平台回填旧口令也保持 Web 新口令不变
+                    alt_port = _find_free_port()
+                    env_refill_keep = dict(
+                        base_env,
+                        wizard_tcp_mode="enabled",
+                        wizard_port=str(alt_port),
+                        wizard_pw_action="keep",
+                        wizard_reset_password="InitPassword2026",
+                    )
+                    self.assertEqual(subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_refill_keep).returncode, 0)
+
+                    # 情形 B：平台连同上次的 wizard_pw_action=reset 与旧口令一起回填，同时用户改回原端口 -> HMAC 指纹防护生效，仍保护 Web 新口令
+                    env_refill_reset = dict(
+                        base_env,
+                        wizard_tcp_mode="enabled",
+                        wizard_port=str(port),
+                        wizard_pw_action="reset",
+                        wizard_reset_password="InitPassword2026",
+                    )
+                    self.assertEqual(subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_refill_reset).returncode, 0)
 
                     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
                     conn.request(
                         "POST",
                         "/api/auth/login",
-                        body=json.dumps({"password": "ResetPassword999"}).encode("utf-8"),
+                        body=json.dumps({"password": "WebUpdatedPassword888"}).encode("utf-8"),
                         headers={"Content-Type": "application/json"},
                     )
-                    r_new = conn.getresponse()
-                    r_new.read()
+                    resp_web_ok = conn.getresponse()
+                    resp_web_ok.read()
                     conn.close()
-                    self.assertEqual(r_new.status, 200)
+                    self.assertEqual(resp_web_ok.status, 200)
 
-                    # 3d-2. 尝试通过 config_callback 切换到被占用的新端口：必须拒绝、不改 port.conf 且保持原服务运行
+                    # 3g. config_callback 切换到被占用的新端口 -> 拒绝、不改 port.conf 且保持原服务运行
                     busy_port = _find_free_port()
-                    blocker2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    blocker2.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    blocker2.bind(("127.0.0.1", busy_port))
-                    blocker2.listen(1)
+                    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    blocker.bind(("127.0.0.1", busy_port))
+                    blocker.listen(1)
                     try:
-                        env_cfg_bad = dict(base_env, wizard_port=str(busy_port))
-                        r_cfg_bad = subprocess.run(
-                            [os.path.join(cmd_dir, "config_callback")],
-                            env=env_cfg_bad,
-                            capture_output=True,
-                            text=True,
-                        )
+                        env_cfg_bad = dict(base_env, wizard_tcp_mode="enabled", wizard_port=str(busy_port))
+                        r_cfg_bad = subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_cfg_bad, capture_output=True, text=True)
                         self.assertNotEqual(r_cfg_bad.returncode, 0)
                         with open(os.path.join(pkg_var, "port.conf"), encoding="utf-8") as pf:
                             self.assertEqual(pf.read().strip(), str(port))
                         self.assertEqual(subprocess.run([os.path.join(cmd_dir, "main"), "status"], env=base_env).returncode, 0)
                     finally:
-                        blocker2.close()
+                        blocker.close()
+
+                    # 3h. config_callback 切回关闭独立端口 -> TCP 停止监听，网关 app.sock 持续健康
+                    env_cfg_off = dict(base_env, wizard_tcp_mode="disabled", wizard_port=str(port))
+                    r_cfg_off = subprocess.run([os.path.join(cmd_dir, "config_callback")], env=env_cfg_off, capture_output=True, text=True)
+                    self.assertEqual(r_cfg_off.returncode, 0, r_cfg_off.stderr)
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe2:
+                        self.assertNotEqual(probe2.connect_ex(("127.0.0.1", port)), 0)
+                    st_h2, d_h2 = self._unix_get_json(sock_path, "/app/wpssign/api/health")
+                    self.assertEqual(st_h2, 200)
+                    self.assertFalse(d_h2["tcp_enabled"])
                 finally:
                     r_stop = subprocess.run([os.path.join(cmd_dir, "main"), "stop"], env=base_env)
                     self.assertEqual(r_stop.returncode, 0)
 
-                r_st_off = subprocess.run([os.path.join(cmd_dir, "main"), "status"], env=base_env)
-                self.assertEqual(r_st_off.returncode, 3)
+                self.assertEqual(subprocess.run([os.path.join(cmd_dir, "main"), "status"], env=base_env).returncode, 3)
+                self.assertFalse(os.path.exists(sock_path))
 
-                # 3e. 卸载保留数据 vs 删除数据
+                # 3h-2. 损坏的 wps-config.json 下调用 config_callback 必须先留存 .corrupt.*.bak 备份并拒绝盲目覆写
+                corrupt_txt = '{"accounts":[{"uid":"9999","label":"勿删"'
+                with open(os.path.join(pkg_var, "wps-config.json"), "w", encoding="utf-8") as cf:
+                    cf.write(corrupt_txt)
+                r_corrupt = subprocess.run(
+                    [os.path.join(cmd_dir, "config_callback")],
+                    env=dict(base_env, wizard_tcp_mode="disabled", wizard_pw_action="reset", wizard_reset_password="NewPassword123"),
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(r_corrupt.returncode, 0)
+                with open(os.path.join(pkg_var, "wps-config.json"), encoding="utf-8") as cf:
+                    self.assertEqual(cf.read(), corrupt_txt)
+                self.assertTrue(any(fn.startswith("wps-config.json.corrupt.") for fn in os.listdir(pkg_var)))
+
+                # 3i. 卸载保留数据 vs 删除数据
                 with open(os.path.join(pkg_var, "wps-config.json"), "w", encoding="utf-8") as cf:
                     cf.write('{"accounts":[]}')
                 env_keep = dict(base_env, wizard_data_action="keep")
-                r_keep = subprocess.run([os.path.join(cmd_dir, "uninstall_callback")], env=env_keep)
-                self.assertEqual(r_keep.returncode, 0)
+                self.assertEqual(subprocess.run([os.path.join(cmd_dir, "uninstall_callback")], env=env_keep).returncode, 0)
                 self.assertTrue(os.path.isfile(os.path.join(pkg_var, "wps-config.json")))
 
                 env_del = dict(base_env, wizard_data_action="delete")
-                r_del = subprocess.run([os.path.join(cmd_dir, "uninstall_callback")], env=env_del)
-                self.assertEqual(r_del.returncode, 0)
+                self.assertEqual(subprocess.run([os.path.join(cmd_dir, "uninstall_callback")], env=env_del).returncode, 0)
                 self.assertTrue(os.path.isdir(pkg_var))
                 self.assertEqual(os.listdir(pkg_var), [])
             finally:

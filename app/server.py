@@ -18,7 +18,6 @@ import collections
 import copy
 import hashlib
 import hmac
-from http.cookies import SimpleCookie
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -26,6 +25,7 @@ import os
 import re
 import secrets
 import signal
+import socketserver
 import threading
 import time
 import urllib.parse
@@ -36,10 +36,14 @@ import notifier
 import wps_api
 import wps_auth
 
-APP_VERSION = "1.2.5"
+APP_VERSION = "1.3.0"
 APP_NAME = "WPS 签到助手（第三方）"
 FEEDBACK_EMAIL = "1182248344@qq.com"
 REPO_URL = "https://github.com/Manyueya/wpssign-fnos"
+
+GATEWAY_PREFIX = "/app/wpssign"
+TCP_RUNTIME_ENABLED = True
+TCP_RUNTIME_PORT = 8393
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UI_DIR = os.path.join(BASE_DIR, "ui")
@@ -274,14 +278,21 @@ def _normalize_auth_config(auth_raw) -> dict:
     enabled = bool(a.get("enabled"))
     pw_hash = str(a.get("password_hash") or "").strip()
     pw_salt = str(a.get("password_salt") or "").strip()
+    gw_req = bool(a.get("gateway_require_password"))
     if enabled and (not pw_hash or not pw_salt):
         enabled = False
     if not enabled:
-        return {"enabled": False, "password_hash": "", "password_salt": ""}
+        return {
+            "enabled": False,
+            "password_hash": "",
+            "password_salt": "",
+            "gateway_require_password": False,
+        }
     return {
         "enabled": True,
         "password_hash": pw_hash,
         "password_salt": pw_salt,
+        "gateway_require_password": gw_req,
     }
 
 
@@ -348,6 +359,7 @@ def _normalize_account(acc: dict) -> dict:
         "cookie": cookie,
         "valid": a.get("valid") if isinstance(a.get("valid"), bool) else None,
         "valid_reason": str(a.get("valid_reason") or "").strip(),
+        "auto_enabled": False if a.get("auto_enabled") is False else True,
         "last_check": str(a.get("last_check") or "").strip() or None,
         "last_sign_date": str(a.get("last_sign_date") or "").strip() or None,
         "last_sign_time": str(a.get("last_sign_time") or "").strip() or "",
@@ -441,15 +453,67 @@ def _write_cfg_locked(cfg: dict) -> None:
         raise
 
 
+def _backup_corrupt_config_locked(cfg_path: str) -> str:
+    """在持有 _cfg_lock 时将非空但损坏的配置文件以 0600 权限留存备份，防止后续写操作静默抹除原数据。"""
+    if not cfg_path or not os.path.isfile(cfg_path):
+        return ""
+    try:
+        with open(cfg_path, "rb") as rf:
+            raw_bytes = rf.read()
+    except OSError:
+        return ""
+    if not raw_bytes:
+        return ""
+    ts = datetime.now().strftime("%Y%m%d%H%M%S")
+    bak_path = "%s.corrupt.%s.%s.bak" % (cfg_path, ts, secrets.token_hex(2))
+    try:
+        fd = os.open(bak_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as bf:
+            bf.write(raw_bytes)
+            bf.flush()
+            os.fsync(bf.fileno())
+        os.chmod(bak_path, 0o600)
+        parent = os.path.dirname(os.path.abspath(cfg_path)) or "."
+        prefix = os.path.basename(cfg_path) + ".corrupt."
+        baks = sorted(
+            [os.path.join(parent, fn) for fn in os.listdir(parent) if fn.startswith(prefix) and fn.endswith(".bak")],
+            key=lambda p: os.path.getmtime(p),
+        )
+        for old_bak in baks[:-5]:
+            try:
+                os.unlink(old_bak)
+            except OSError:
+                pass
+        return bak_path
+    except OSError:
+        return ""
+
+
 def _load_disk_locked() -> dict:
     raw = {}
     if CONFIG_FILE and os.path.exists(CONFIG_FILE):
         try:
-            with open(CONFIG_FILE, encoding="utf-8") as f:
-                raw = json.load(f)
-        except Exception as e:
-            logger.warning("读取配置文件失败，已回退默认配置：%s", e)
-            raw = {}
+            fsize = os.path.getsize(CONFIG_FILE)
+        except OSError:
+            fsize = 0
+        if fsize > 0:
+            try:
+                with open(CONFIG_FILE, encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if not isinstance(loaded, dict):
+                    raise ValueError("配置根节点不是 JSON 对象")
+                raw = loaded
+            except Exception as e:
+                bak = _backup_corrupt_config_locked(CONFIG_FILE)
+                if bak:
+                    logger.error(
+                        "读取配置文件失败，已自动备份原文件至 %s 并回退默认配置：%s",
+                        os.path.basename(bak),
+                        e,
+                    )
+                else:
+                    logger.warning("读取配置文件失败，已回退默认配置：%s", e)
+                raw = {}
     return _migrate_cfg(raw)
 
 
@@ -616,35 +680,78 @@ def _reset_auth_runtime() -> None:
         _login_failures.clear()
 
 
-def _extract_session_token(headers) -> str:
-    raw_cookie = headers.get("Cookie") or ""
-    if not raw_cookie:
-        return ""
-    sc = SimpleCookie()
-    try:
-        sc.load(raw_cookie)
-    except Exception:
-        for seg in raw_cookie.split(";"):
+def _extract_session_tokens(headers) -> list:
+    """提取请求中全部同名 wpssign_session 令牌（按传输顺序去重）。
+
+    防止同主机下旧版 Path=/ 失效 Cookie 与统一网关 Path=/app/wpssign 新 Cookie
+    并存时，SimpleCookie 字典后值覆盖前值导致合法新会话被误判 401。
+    """
+    raw_list = []
+    if hasattr(headers, "get_all"):
+        raw_list = headers.get_all("Cookie") or []
+    if not raw_list:
+        single = headers.get("Cookie") or ""
+        if single:
+            raw_list = [single]
+    tokens = []
+    seen = set()
+    prefix = SESSION_COOKIE_NAME + "="
+    for raw_cookie in raw_list:
+        for seg in str(raw_cookie).split(";"):
             seg = seg.strip()
-            if seg.startswith(SESSION_COOKIE_NAME + "="):
-                return seg.split("=", 1)[1].strip()
-        return ""
-    morsel = sc.get(SESSION_COOKIE_NAME)
-    return (morsel.value or "").strip() if morsel is not None else ""
+            if not seg.startswith(prefix):
+                continue
+            val = seg[len(prefix):].strip()
+            if len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+                val = val[1:-1].strip()
+            if val and val not in seen:
+                seen.add(val)
+                tokens.append(val)
+    return tokens
 
 
-def _build_session_cookie_header(token: str, headers, *, clear: bool = False) -> tuple:
-    xfp = (headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
-    secure_attr = "; Secure" if xfp == "https" else ""
+def _extract_session_token(headers) -> str:
+    tokens = _extract_session_tokens(headers)
+    return tokens[0] if tokens else ""
+
+
+def _validate_request_session(headers) -> bool:
+    for tok in _extract_session_tokens(headers):
+        if _validate_web_session(tok):
+            return True
+    return False
+
+
+def _is_https_request(headers) -> bool:
+    if not headers:
+        return False
+    for key in ("X-Forwarded-Proto", "X-Forwarded-Scheme"):
+        val = (headers.get(key) or "").split(",", 1)[0].strip().lower()
+        if val == "https":
+            return True
+    origin = (headers.get("Origin") or "").strip().lower()
+    if origin.startswith("https://"):
+        return True
+    if origin.startswith("http://"):
+        return False
+    referer = (headers.get("Referer") or "").strip().lower()
+    return referer.startswith("https://")
+
+
+def _build_session_cookie_header(token: str, headers, *, clear: bool = False, cookie_path: str = "/") -> tuple:
+    secure_attr = "; Secure" if _is_https_request(headers) else ""
+    cpath = str(cookie_path or "/").strip()
+    if not cpath.startswith("/") or any(ch in cpath for ch in ";\r\n "):
+        cpath = "/"
     if clear:
         return (
             "Set-Cookie",
-            "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax%s" % (SESSION_COOKIE_NAME, secure_attr),
+            "%s=; Path=%s; Max-Age=0; HttpOnly; SameSite=Lax%s" % (SESSION_COOKIE_NAME, cpath, secure_attr),
         )
     return (
         "Set-Cookie",
-        "%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Lax%s"
-        % (SESSION_COOKIE_NAME, token, SESSION_TTL_SECONDS, secure_attr),
+        "%s=%s; Path=%s; Max-Age=%d; HttpOnly; SameSite=Lax%s"
+        % (SESSION_COOKIE_NAME, token, cpath, SESSION_TTL_SECONDS, secure_attr),
     )
 
 
@@ -697,6 +804,21 @@ _daily_jitter_sec = 0
 _stop_event = threading.Event()
 _qr_manager = None
 
+_scheduler_lock = threading.Lock()
+_scheduler_last_heartbeat = ""
+
+
+def _touch_scheduler_heartbeat() -> None:
+    global _scheduler_last_heartbeat
+    ts = datetime.now().strftime("%m-%d %H:%M:%S")
+    with _scheduler_lock:
+        _scheduler_last_heartbeat = ts
+
+
+def _get_scheduler_heartbeat() -> str:
+    with _scheduler_lock:
+        return _scheduler_last_heartbeat
+
 
 def _get_account_lock(acc_id: str) -> threading.Lock:
     with _acc_locks_guard:
@@ -730,6 +852,7 @@ def _account_view(acc: dict, today: str = None, running_ids: set = None) -> dict
         "nickname": acc.get("nickname") or "",
         "valid": acc.get("valid"),
         "valid_reason": acc.get("valid_reason") or "",
+        "auto_enabled": False if acc.get("auto_enabled") is False else True,
         "last_check": acc.get("last_check"),
         "today_signed": today_signed,
         "last_sign_date": last_date,
@@ -765,8 +888,11 @@ def _compute_next_run_text(cfg: dict) -> str:
     today = now.strftime("%Y-%m-%d")
     target_today = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
     accounts = cfg.get("accounts") or []
+    enabled_accounts = [a for a in accounts if a.get("auto_enabled") is not False]
+    if accounts and not enabled_accounts:
+        return "所有账号已暂停自动签到"
     pending = [
-        a for a in accounts
+        a for a in enabled_accounts
         if a.get("valid") is not False and a.get("last_auto_date") != today
     ]
     if now < target_today:
@@ -1053,6 +1179,8 @@ def _upsert_account_from_auth(auth_result: dict, meta: dict) -> dict:
         return {"ok": False, "msg": outcome["msg"]}
 
     acc_saved = outcome["account"]
+    with _retry_lock:
+        _retry_state.pop(acc_saved["id"], None)
     logger.info(
         "扫码%s账号成功 id=%s uid=%s channel=%s",
         "续期" if outcome["updated"] else "添加",
@@ -1583,6 +1711,9 @@ def _auto_tick() -> None:
             aid = a.get("id")
             if not aid or aid in running_ids:
                 continue
+            if a.get("auto_enabled") is False:
+                _retry_state.pop(aid, None)
+                continue
             if a.get("last_auto_date") == today:
                 _retry_state.pop(aid, None)
                 continue
@@ -1637,7 +1768,9 @@ def _auto_tick() -> None:
 
 def auto_loop() -> None:
     """后台定时循环：可被 _stop_event 即刻唤醒优雅退出。"""
+    _touch_scheduler_heartbeat()
     while not _stop_event.wait(AUTO_LOOP_INTERVAL_SECONDS):
+        _touch_scheduler_heartbeat()
         try:
             _auto_tick()
         except Exception as e:
@@ -1704,6 +1837,65 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    def address_string(self) -> str:
+        if getattr(self.server, "is_gateway_socket", False):
+            return "fnos-gateway"
+        if isinstance(self.client_address, (tuple, list)) and self.client_address:
+            return str(self.client_address[0])
+        return str(self.client_address or "local")
+
+    def _is_gateway_conn(self) -> bool:
+        """物理判断连接是否来自本机飞牛统一网关 Unix Socket（TCP 连接永远返回 False）。"""
+        return bool(getattr(self.server, "is_gateway_socket", False))
+
+    def _get_gateway_context(self) -> dict:
+        """仅在物理来自本地网关 Socket 时提取可信 X-Trim-* 上下文；TCP 连接绝不信任。"""
+        if not self._is_gateway_conn():
+            return {"via_gateway": False, "uid": "", "username": "", "is_admin": False}
+        uid = str(self.headers.get("X-Trim-Userid") or "").strip()
+        username = str(self.headers.get("X-Trim-Username") or "").strip()
+        is_admin_raw = str(self.headers.get("X-Trim-Isadmin") or "").strip().lower()
+        return {
+            "via_gateway": True,
+            "uid": uid,
+            "username": username,
+            "is_admin": bool(uid and is_admin_raw == "true"),
+        }
+
+    def _client_ip(self) -> str:
+        if self._is_gateway_conn():
+            uid = str(self.headers.get("X-Trim-Userid") or "").strip()
+            return "gw:%s" % (uid or "local")
+        if isinstance(self.client_address, (tuple, list)) and self.client_address:
+            return str(self.client_address[0])
+        return str(self.client_address or "unknown")
+
+    def _cookie_path(self) -> str:
+        if self._is_gateway_conn():
+            pref = str(GATEWAY_PREFIX or "").rstrip("/")
+            if pref.startswith("/"):
+                return pref
+        return "/"
+
+    def _normalize_request_path(self, raw_path: str) -> tuple:
+        """兼容飞牛统一网关前缀 /app/wpssign 与独立端口根路径。"""
+        pref = str(GATEWAY_PREFIX or "").rstrip("/")
+        if pref and raw_path == pref:
+            return "/", True
+        if pref and raw_path.startswith(pref + "/"):
+            return raw_path[len(pref):] or "/", False
+        return raw_path or "/", False
+
+    def _send_redirect(self, location: str, code: int = 302) -> None:
+        self.send_response(code)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+
     def _send_bytes(
         self,
         code: int,
@@ -1735,22 +1927,47 @@ class Handler(BaseHTTPRequestHandler):
 
     def _is_authenticated(self, cfg: dict = None) -> bool:
         c = cfg if cfg is not None else load_cfg()
+        gw = self._get_gateway_context()
+        if gw["via_gateway"]:
+            if not gw["is_admin"]:
+                return False
+            auth_cfg = c.get("auth") or {}
+            if not (auth_cfg.get("gateway_require_password") and _is_auth_initialized(c)):
+                return True
+            return _validate_request_session(self.headers)
         if not _is_auth_initialized(c):
             return False
-        token = _extract_session_token(self.headers)
-        return _validate_web_session(token)
+        return _validate_request_session(self.headers)
+
+    def _reject_gateway_non_admin(self) -> None:
+        self.close_connection = True
+        self._json({
+            "ok": False,
+            "forbidden": True,
+            "via_gateway": True,
+            "msg": "仅 NAS 管理员可访问本应用（请联系管理员授权或使用管理员账号打开）",
+        }, 403)
 
     def _require_auth(self) -> bool:
+        gw = self._get_gateway_context()
+        if gw["via_gateway"] and not gw["is_admin"]:
+            self._reject_gateway_non_admin()
+            return False
         cfg = load_cfg()
         if self._is_authenticated(cfg):
             return True
-        setup_required = not _is_auth_initialized(cfg)
+        setup_required = False if gw["via_gateway"] else (not _is_auth_initialized(cfg))
         self.close_connection = True
+        if gw["via_gateway"]:
+            msg = "已开启飞牛网关二次口令保护，请输入应用访问口令解锁"
+        else:
+            msg = "首次使用请先设置 Web 访问口令" if setup_required else "请先输入访问口令登录"
         self._json({
             "ok": False,
             "auth_required": True,
             "setup_required": setup_required,
-            "msg": "首次使用请先设置 Web 访问口令" if setup_required else "请先输入访问口令登录",
+            "via_gateway": gw["via_gateway"],
+            "msg": msg,
         }, 401)
         return False
 
@@ -1764,15 +1981,61 @@ class Handler(BaseHTTPRequestHandler):
         self._send_bytes(200, data, ctype, cache_control)
 
     def _check_origin_csrf(self) -> bool:
+        sfs = str(self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sfs and sfs not in ("same-origin", "none"):
+            self.close_connection = True
+            self._json({"ok": False, "msg": "跨站请求已被拒绝（Sec-Fetch-Site 校验失败）"}, 403)
+            return False
+
         allowed_hosts = _collect_allowed_hosts(self.headers)
         origin = self.headers.get("Origin")
+        referer = self.headers.get("Referer")
+
+        # 飞牛统一网关（本地 Unix Socket）经由系统 Nginx proxy_pass 转发，
+        # Nginx 常将上游 Host 改写为 localhost 或去掉端口且不附带 X-Forwarded-Host；
+        # 当物理来自 app.sock 且浏览器明确声明不可伪造的 Sec-Fetch-Site: same-origin
+        # 或携带触发 CORS 预检的自定义头 X-Requested-With: XMLHttpRequest 时，安全放行。
+        if self._is_gateway_conn():
+            if sfs == "same-origin":
+                return True
+            if str(self.headers.get("X-Requested-With") or "").strip().lower() == "xmlhttprequest":
+                return True
+            if origin is not None and _is_same_origin(origin, allowed_hosts):
+                return True
+            if origin is not None:
+                # 兜底：若仅端口被 Nginx 剥离（主机名一致），仍允许同机请求
+                try:
+                    o_host = (urllib.parse.urlsplit(origin).hostname or "").strip().lower()
+                except ValueError:
+                    o_host = ""
+                if o_host and any(
+                    (urllib.parse.urlsplit("http://" + h).hostname or "").strip().lower() == o_host
+                    for h in allowed_hosts
+                ):
+                    return True
+                self.close_connection = True
+                self._json({"ok": False, "msg": "跨站请求已被拒绝（Origin 同源校验失败）"}, 403)
+                return False
+            if referer is not None and not _is_same_origin(referer, allowed_hosts):
+                try:
+                    r_host = (urllib.parse.urlsplit(referer).hostname or "").strip().lower()
+                except ValueError:
+                    r_host = ""
+                if not (r_host and any(
+                    (urllib.parse.urlsplit("http://" + h).hostname or "").strip().lower() == r_host
+                    for h in allowed_hosts
+                )):
+                    self.close_connection = True
+                    self._json({"ok": False, "msg": "跨站请求已被拒绝（Referer 同源校验失败）"}, 403)
+                    return False
+            return True
+
         if origin is not None:
             if not _is_same_origin(origin, allowed_hosts):
                 self.close_connection = True
                 self._json({"ok": False, "msg": "跨站请求已被拒绝（Origin 同源校验失败）"}, 403)
                 return False
             return True
-        referer = self.headers.get("Referer")
         if referer is not None:
             if not _is_same_origin(referer, allowed_hosts):
                 self.close_connection = True
@@ -1834,7 +2097,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
+        path, needs_slash_redirect = self._normalize_request_path(parsed.path)
+        if needs_slash_redirect:
+            loc = str(GATEWAY_PREFIX or "/app/wpssign").rstrip("/") + "/"
+            if parsed.query:
+                loc += "?" + parsed.query
+            self._send_redirect(loc, 302)
+            return
         qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
 
         if path in ("/", "/index.html"):
@@ -1849,23 +2118,37 @@ class Handler(BaseHTTPRequestHandler):
             self._serve_file(os.path.join(IMAGES_DIR, "icon_256.png"), "image/png", "public, max-age=3600")
             return
 
-        # 免鉴权健康探活（供 cmd/main 与外部监控检查服务归属，不含任何敏感数据）
+        # 免鉴权健康探活（供 cmd/main 校验 Unix Socket 与可选 TCP 服务归属，不含任何敏感数据）
         if path == "/api/health":
             self._json({
                 "ok": True,
                 "app": "wpssign",
                 "version": APP_VERSION,
+                "via_gateway": self._is_gateway_conn(),
+                "tcp_enabled": bool(TCP_RUNTIME_ENABLED),
             })
             return
 
-        # 免鉴权认证状态查询（供前端决定渲染首次设口令页、锁屏登录页还是主界面；不含任何业务数据）
+        # 认证状态查询（供前端决定渲染管理员受限页、首次设口令页、锁屏登录页还是主界面；不含业务数据）
         if path == "/api/auth/status":
+            gw = self._get_gateway_context()
+            if gw["via_gateway"] and not gw["is_admin"]:
+                self._reject_gateway_non_admin()
+                return
             cfg = load_cfg()
             initialized = _is_auth_initialized(cfg)
+            gw_req_pw = bool((cfg.get("auth") or {}).get("gateway_require_password") and initialized)
             self._json({
                 "ok": True,
-                "auth_enabled": True,
-                "setup_required": not initialized,
+                "via_gateway": gw["via_gateway"],
+                "gateway_user": gw["username"] or gw["uid"],
+                "gateway_admin": gw["is_admin"],
+                "gateway_require_password": gw_req_pw,
+                "password_configured": initialized,
+                "tcp_enabled": bool(TCP_RUNTIME_ENABLED),
+                "tcp_port": int(TCP_RUNTIME_PORT),
+                "auth_enabled": (not gw["via_gateway"]) or gw_req_pw,
+                "setup_required": False if gw["via_gateway"] else (not initialized),
                 "authenticated": self._is_authenticated(cfg),
                 "app_name": APP_NAME,
                 "version": APP_VERSION,
@@ -1890,6 +2173,9 @@ class Handler(BaseHTTPRequestHandler):
             cfg = load_cfg()
             today = _today_str()
             running_ids = _get_running_ids()
+            gw = self._get_gateway_context()
+            initialized = _is_auth_initialized(cfg)
+            gw_req_pw = bool((cfg.get("auth") or {}).get("gateway_require_password") and initialized)
             self._json({
                 "ok": True,
                 "version": APP_VERSION,
@@ -1897,7 +2183,15 @@ class Handler(BaseHTTPRequestHandler):
                 "feedback_email": FEEDBACK_EMAIL,
                 "repo_url": REPO_URL,
                 "points_mall_url": wps_api.POINTS_MALL_DEFAULT_URL,
-                "auth_enabled": True,
+                "via_gateway": gw["via_gateway"],
+                "gateway_prefix": GATEWAY_PREFIX,
+                "gateway_user": gw["username"] or gw["uid"],
+                "gateway_require_password": gw_req_pw,
+                "password_configured": initialized,
+                "tcp_enabled": bool(TCP_RUNTIME_ENABLED),
+                "tcp_port": int(TCP_RUNTIME_PORT),
+                "scheduler_heartbeat": _get_scheduler_heartbeat(),
+                "auth_enabled": (not gw["via_gateway"]) or gw_req_pw,
                 "today": today,
                 "auto_sign": bool(cfg.get("auto_sign")),
                 "auto_time": cfg.get("auto_time") or "07:30",
@@ -1987,7 +2281,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
+        path, _ = self._normalize_request_path(parsed.path)
+        gw = self._get_gateway_context()
+
+        # 飞牛统一网关下非管理员一律直接 403 拦截（包含认证接口）
+        if gw["via_gateway"] and not gw["is_admin"]:
+            self._reject_gateway_non_admin()
+            return
 
         # 未登录拦截：除首次初始化口令与登录/登出外，其余全部管理与业务写接口均强制鉴权
         if path not in ("/api/auth/setup", "/api/auth/login", "/api/auth/logout"):
@@ -1998,7 +2298,9 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return
 
-        # 0. Web 访问口令首次初始化 / 登录 / 登出 / 修改（默认强制开启，不可关闭）
+        cpath = self._cookie_path()
+
+        # 0. Web 访问口令首次初始化 / 登录 / 登出 / 修改 / 网关二次口令策略
         if path == "/api/auth/setup":
             if _is_auth_initialized(load_cfg()):
                 self._json({"ok": False, "msg": "访问口令已设置，请直接使用口令登录"}, 403)
@@ -2018,6 +2320,7 @@ class Handler(BaseHTTPRequestHandler):
                     "enabled": True,
                     "password_hash": pw_hash,
                     "password_salt": pw_salt,
+                    "gateway_require_password": False,
                 }
 
             update_cfg(_init_auth)
@@ -2026,12 +2329,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             tok = _create_web_session()
             _clear_web_sessions(keep_token=tok)
-            cookie_hdr = _build_session_cookie_header(tok, self.headers)
+            cookie_hdr = _build_session_cookie_header(tok, self.headers, cookie_path=cpath)
             logger.info("首次 Web 访问口令初始化成功")
             self._json(
                 {
                     "ok": True,
                     "auth_enabled": True,
+                    "password_configured": True,
                     "setup_required": False,
                     "authenticated": True,
                     "msg": "访问口令设置成功，已自动登录",
@@ -2051,7 +2355,7 @@ class Handler(BaseHTTPRequestHandler):
                     "msg": "尚未设置访问口令，请先完成首次口令初始化",
                 }, 400)
                 return
-            client_ip = self.client_address[0] if self.client_address else "unknown"
+            client_ip = self._client_ip()
             if not _check_login_rate_limit(client_ip):
                 self._json({
                     "ok": False,
@@ -2066,7 +2370,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             _clear_login_failures(client_ip)
             tok = _create_web_session()
-            cookie_hdr = _build_session_cookie_header(tok, self.headers)
+            cookie_hdr = _build_session_cookie_header(tok, self.headers, cookie_path=cpath)
             logger.info("Web 访问口令登录成功 ip=%s", client_ip)
             self._json(
                 {"ok": True, "auth_enabled": True, "setup_required": False, "authenticated": True, "msg": "验证通过"},
@@ -2076,23 +2380,92 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/logout":
-            tok = _extract_session_token(self.headers)
-            _revoke_web_session(tok)
-            clear_hdr = _build_session_cookie_header("", self.headers, clear=True)
-            self._json({"ok": True, "msg": "已退出登录"}, 200, extra_headers=[clear_hdr])
+            for tok in _extract_session_tokens(self.headers):
+                _revoke_web_session(tok)
+            clear_hdrs = [_build_session_cookie_header("", self.headers, clear=True, cookie_path=cpath)]
+            if cpath != "/":
+                clear_hdrs.append(_build_session_cookie_header("", self.headers, clear=True, cookie_path="/"))
+            self._json({"ok": True, "msg": "已退出登录"}, 200, extra_headers=clear_hdrs)
             return
 
         if path == "/api/auth/password":
             action = str(body.get("action") or "set").strip().lower()
             cfg = load_cfg()
             auth_cfg = cfg.get("auth") or {}
+            initialized = _is_auth_initialized(cfg)
             current_pwd = str(body.get("current_password") or "")
 
             if action == "disable":
                 self._json({
                     "ok": False,
-                    "msg": "为保障账号与配置安全，Web 访问口令保护默认始终开启，不可关闭",
+                    "msg": "为保障独立端口直连安全，独立端口访问口令不可关闭；如仅需飞牛网关免密，请关闭「网关二次口令」开关",
                 }, 400)
+                return
+
+            if action == "gateway_policy":
+                req_pw = bool(body.get("require_password"))
+                new_pwd = str(body.get("new_password") or "")
+                extra_headers = None
+                if req_pw:
+                    if not initialized:
+                        if not new_pwd:
+                            self._json({
+                                "ok": False,
+                                "need_password": True,
+                                "msg": "请先设置 6–128 位应用访问口令后再开启网关二次口令保护",
+                            }, 400)
+                            return
+                        if len(new_pwd) < 6 or len(new_pwd) > 128:
+                            self._json({"ok": False, "msg": "访问口令长度需在 6 至 128 个字符之间"}, 400)
+                            return
+                        pw_hash, pw_salt = _hash_password(new_pwd)
+
+                        def _init_and_enable_gw(c):
+                            c["auth"] = {
+                                "enabled": True,
+                                "password_hash": pw_hash,
+                                "password_salt": pw_salt,
+                                "gateway_require_password": True,
+                            }
+
+                        update_cfg(_init_and_enable_gw)
+                    else:
+                        def _enable_gw(c):
+                            a = dict(c.get("auth") or {})
+                            a["gateway_require_password"] = True
+                            c["auth"] = a
+
+                        update_cfg(_enable_gw)
+                    # 开启后立即颁发当前会话 Cookie，避免管理员刚打开开关被立即锁屏
+                    new_tok = _create_web_session()
+                    extra_headers = [_build_session_cookie_header(new_tok, self.headers, cookie_path=cpath)]
+                    logger.info("已开启飞牛网关二次口令保护")
+                    self._json({
+                        "ok": True,
+                        "gateway_require_password": True,
+                        "password_configured": True,
+                        "auth_enabled": True,
+                        "authenticated": True,
+                        "msg": "已开启飞牛网关二次口令保护",
+                    }, 200, extra_headers=extra_headers)
+                    return
+
+                # 关闭网关二次口令（完整保留 password_hash/enabled，绝不影响独立 TCP 端口强制口令保护）
+                def _disable_gw(c):
+                    a = dict(c.get("auth") or {})
+                    a["gateway_require_password"] = False
+                    c["auth"] = a
+
+                update_cfg(_disable_gw)
+                logger.info("已关闭飞牛网关二次口令保护（独立端口强制口令不受影响）")
+                self._json({
+                    "ok": True,
+                    "gateway_require_password": False,
+                    "password_configured": initialized,
+                    "auth_enabled": not gw["via_gateway"],
+                    "authenticated": True,
+                    "msg": "已恢复飞牛网关管理员免密直连（独立端口仍保持强制口令保护）",
+                })
                 return
 
             if action == "set":
@@ -2100,36 +2473,48 @@ class Handler(BaseHTTPRequestHandler):
                 if len(new_pwd) < 6 or len(new_pwd) > 128:
                     self._json({"ok": False, "msg": "新口令长度需在 6 至 128 个字符之间"}, 400)
                     return
-                if not current_pwd or not _verify_password(current_pwd, auth_cfg):
-                    self._json({"ok": False, "msg": "当前口令不正确，无法修改"}, 400)
+                if initialized:
+                    if not current_pwd or not _verify_password(current_pwd, auth_cfg):
+                        self._json({"ok": False, "msg": "当前口令不正确，无法修改"}, 400)
+                        return
+                elif not (gw["via_gateway"] and gw["is_admin"]):
+                    self._json({"ok": False, "msg": "请先完成初始口令设置"}, 400)
                     return
                 pw_hash, pw_salt = _hash_password(new_pwd)
+                next_gw_req = (
+                    bool(body.get("gateway_require_password"))
+                    if "gateway_require_password" in body
+                    else bool(auth_cfg.get("gateway_require_password"))
+                )
 
                 def _update_auth(c):
                     c["auth"] = {
                         "enabled": True,
                         "password_hash": pw_hash,
                         "password_salt": pw_salt,
+                        "gateway_require_password": next_gw_req,
                     }
 
                 update_cfg(_update_auth)
                 new_tok = _create_web_session()
                 _clear_web_sessions(keep_token=new_tok)
-                cookie_hdr = _build_session_cookie_header(new_tok, self.headers)
-                logger.info("Web 访问口令已修改")
+                cookie_hdr = _build_session_cookie_header(new_tok, self.headers, cookie_path=cpath)
+                logger.info("Web 访问口令已%s", "修改" if initialized else "设置")
                 self._json(
                     {
                         "ok": True,
-                        "auth_enabled": True,
+                        "auth_enabled": (not gw["via_gateway"]) or next_gw_req,
+                        "password_configured": True,
+                        "gateway_require_password": next_gw_req,
                         "authenticated": True,
-                        "msg": "访问口令已修改（其他设备需重新登录）",
+                        "msg": "访问口令已修改（其他设备需重新登录）" if initialized else "应用访问口令设置成功",
                     },
                     200,
                     extra_headers=[cookie_hdr],
                 )
                 return
 
-            self._json({"ok": False, "msg": "不支持的操作类型（仅支持 set）"}, 400)
+            self._json({"ok": False, "msg": "不支持的操作类型（支持 set / gateway_policy）"}, 400)
             return
 
         # 1. 手动导入 / 添加账号（支持 Copy as cURL 与仅 wps_sid 自动补全）
@@ -2203,6 +2588,9 @@ class Handler(BaseHTTPRequestHandler):
 
             update_cfg(_apply)
             acc_saved = res_holder["account"]
+            if res_holder["updated"] and acc_saved.get("valid") is not False:
+                with _retry_lock:
+                    _retry_state.pop(acc_saved["id"], None)
             logger.info(
                 "手动%s账号 id=%s uid=%s valid=%s",
                 "更新" if res_holder["updated"] else "添加",
@@ -2560,7 +2948,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
+        path, _ = self._normalize_request_path(parsed.path)
         if not self._require_auth():
             return
         body = self._read_json_body()
@@ -2577,9 +2965,18 @@ class Handler(BaseHTTPRequestHandler):
 
             has_label = "label" in body
             has_cookie = "cookie" in body and str(body.get("cookie") or "").strip() != ""
-            if not has_label and not has_cookie:
-                self._json({"ok": False, "msg": "请提供要修改的备注名或新的 Cookie"}, 400)
+            has_auto = "auto_enabled" in body
+            if not has_label and not has_cookie and not has_auto:
+                self._json({"ok": False, "msg": "请提供要修改的备注名、自动签到状态或新的 Cookie"}, 400)
                 return
+
+            new_auto_enabled = None
+            if has_auto:
+                raw_ae = body.get("auto_enabled")
+                if not isinstance(raw_ae, bool):
+                    self._json({"ok": False, "msg": "auto_enabled 必须为布尔值"}, 400)
+                    return
+                new_auto_enabled = raw_ae
 
             new_label = None
             if has_label:
@@ -2646,6 +3043,8 @@ class Handler(BaseHTTPRequestHandler):
                     a["last_expire_notify_date"] = ""
                 if new_label is not None:
                     a["label"] = new_label
+                if new_auto_enabled is not None:
+                    a["auto_enabled"] = new_auto_enabled
                 holder["account"] = copy.deepcopy(a)
 
             update_cfg(_apply)
@@ -2655,11 +3054,20 @@ class Handler(BaseHTTPRequestHandler):
             if holder["uid_mismatch"]:
                 self._json({"ok": False, "msg": holder["uid_mismatch"]}, 400)
                 return
+            if new_auto_enabled is False or has_cookie:
+                with _retry_lock:
+                    _retry_state.pop(acc_id, None)
 
             if has_cookie and holder["account"].get("valid") is False:
                 put_msg = "凭据已写入，但检测到该 Cookie 当前已失效，请重新扫码或更换最新 Cookie"
+            elif has_cookie:
+                put_msg = "账号凭据已更新"
+            elif has_auto and not has_label:
+                put_msg = "已恢复该账号自动签到" if new_auto_enabled else "已暂停该账号自动签到"
+            elif has_label and not has_auto:
+                put_msg = "备注名已修改"
             else:
-                put_msg = "账号凭据已更新" if has_cookie else "备注名已修改"
+                put_msg = "账号配置已更新"
             self._json({
                 "ok": True,
                 "account": _account_view(holder["account"]),
@@ -2673,7 +3081,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
+        path, _ = self._normalize_request_path(parsed.path)
         if not self._require_auth():
             return
         body = self._read_json_body(allow_empty_without_ct=True)
@@ -2705,6 +3113,12 @@ class Handler(BaseHTTPRequestHandler):
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    is_gateway_socket = False
+
+
+class ReusableThreadingUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+    is_gateway_socket = True
 
 
 def init_runtime(config_file: str) -> None:
@@ -2723,6 +3137,9 @@ def init_runtime(config_file: str) -> None:
         _running_job_ids.clear()
     with _retry_lock:
         _retry_state.clear()
+    global _scheduler_last_heartbeat
+    with _scheduler_lock:
+        _scheduler_last_heartbeat = ""
     setup_logging(CONFIG_FILE)
     load_cfg()
     if _qr_manager is not None:
@@ -2734,16 +3151,66 @@ def init_runtime(config_file: str) -> None:
 
 
 def main() -> int:
+    global GATEWAY_PREFIX, TCP_RUNTIME_ENABLED, TCP_RUNTIME_PORT
+
     ap = argparse.ArgumentParser(description=APP_NAME)
-    ap.add_argument("--port", type=int, default=8393)
+    ap.add_argument("--port", type=int, default=8393, help="独立 TCP 监听端口；传 0 表示关闭独立端口")
     ap.add_argument("--bind", default="0.0.0.0")
+    ap.add_argument("--gateway-socket", default="", help="飞牛统一网关本地 Unix Socket 路径（如 ${TRIM_APPDEST}/app.sock）")
+    ap.add_argument("--gateway-prefix", default="/app/wpssign", help="飞牛统一网关公开路径前缀")
     ap.add_argument("--config", required=True)
     args = ap.parse_args()
 
+    sock_path = str(args.gateway_socket or "").strip()
+    tcp_port = int(args.port or 0)
+    if not sock_path and tcp_port <= 0:
+        raise SystemExit("必须至少启用 --gateway-socket 或 --port (>0) 之一")
+
+    GATEWAY_PREFIX = ("/" + str(args.gateway_prefix or "/app/wpssign").strip("/")) if str(args.gateway_prefix or "").strip("/") else ""
+    TCP_RUNTIME_ENABLED = tcp_port > 0
+    if tcp_port > 0:
+        TCP_RUNTIME_PORT = tcp_port
+
     init_runtime(args.config)
 
-    srv = ReusableThreadingHTTPServer((args.bind, args.port), Handler)
+    servers = []
+    server_threads = []
+    created_sock = ""
+
+    if sock_path:
+        sock_dir = os.path.dirname(os.path.abspath(sock_path))
+        if sock_dir:
+            os.makedirs(sock_dir, exist_ok=True)
+        if os.path.exists(sock_path):
+            try:
+                os.unlink(sock_path)
+            except OSError:
+                pass
+        gw_srv = ReusableThreadingUnixHTTPServer(sock_path, Handler)
+        try:
+            # 与飞牛官方统一网关规范一致：放开本地 socket 读写位以允许系统网关进程转发请求
+            os.chmod(sock_path, 0o666)
+        except OSError:
+            pass
+        created_sock = sock_path
+        servers.append(gw_srv)
+        t_gw = threading.Thread(target=gw_srv.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True)
+        server_threads.append(t_gw)
+
+    if tcp_port > 0:
+        tcp_srv = ReusableThreadingHTTPServer((args.bind, tcp_port), Handler)
+        servers.append(tcp_srv)
+        t_tcp = threading.Thread(target=tcp_srv.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True)
+        server_threads.append(t_tcp)
+
     shutting_down = threading.Event()
+
+    def _shutdown_all():
+        for s in list(servers):
+            try:
+                s.shutdown()
+            except Exception:
+                pass
 
     def _on_signal(signum, _frame):
         if shutting_down.is_set():
@@ -2751,10 +3218,13 @@ def main() -> int:
         shutting_down.set()
         logger.info("收到退出信号 (%s)，正在优雅停止服务…", signum)
         _stop_event.set()
-        threading.Thread(target=srv.shutdown, daemon=True).start()
+        threading.Thread(target=_shutdown_all, daemon=True).start()
 
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
+
+    for t in server_threads:
+        t.start()
 
     auto_thread = threading.Thread(target=auto_loop, daemon=True)
     auto_thread.start()
@@ -2765,22 +3235,41 @@ def main() -> int:
             if not acc_item.get("nickname") or (acc_item.get("last_sign_status") == "ok" and not acc_item.get("days")):
                 _profile_refresh_async(acc_item["id"])
 
-    logger.info("%s v%s 已启动：http://%s:%d", APP_NAME, APP_VERSION, args.bind, args.port)
-    print("%s v%s 已启动: http://%s:%d" % (APP_NAME, APP_VERSION, args.bind, args.port), flush=True)
+    listen_desc = []
+    if created_sock:
+        listen_desc.append("unix://%s (%s)" % (created_sock, GATEWAY_PREFIX or "/"))
+    if tcp_port > 0:
+        listen_desc.append("http://%s:%d" % (args.bind, tcp_port))
+    joined_listen = " + ".join(listen_desc)
+    logger.info("%s v%s 已启动：%s", APP_NAME, APP_VERSION, joined_listen)
+    print("%s v%s 已启动: %s" % (APP_NAME, APP_VERSION, joined_listen), flush=True)
 
     try:
-        srv.serve_forever(poll_interval=0.5)
+        while not _stop_event.is_set():
+            _stop_event.wait(0.5)
     finally:
         _stop_event.set()
+        _shutdown_all()
+        for t in server_threads:
+            try:
+                t.join(timeout=3.0)
+            except Exception:
+                pass
         if _qr_manager is not None:
             try:
                 _qr_manager.shutdown()
             except Exception:
                 pass
-        try:
-            srv.server_close()
-        except Exception:
-            pass
+        for s in servers:
+            try:
+                s.server_close()
+            except Exception:
+                pass
+        if created_sock and os.path.exists(created_sock):
+            try:
+                os.unlink(created_sock)
+            except OSError:
+                pass
         logger.info("服务已安全退出")
         for h in list(logger.handlers):
             try:

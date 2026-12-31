@@ -1,7 +1,7 @@
 #!/bin/bash
 umask 077
 
-### 配置变更回调：预检新端口占用、持久化新端口、可选重置访问口令并平滑重启（失败自动回滚旧端口）
+### 配置变更回调：切换独立 TCP 端口开关、预检新端口占用、校验独立端口强制口令、可选重置访问口令并平滑重启（失败自动回滚）
 
 write_temp_log() {
     if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
@@ -18,19 +18,48 @@ port_in_use() {
     return 1
 }
 
+parse_bool_flag() {
+    local raw
+    raw="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    case "${raw}" in
+        1|true|yes|on|enabled) echo "1" ;;
+        0|false|no|off|disabled) echo "0" ;;
+        *) echo "" ;;
+    esac
+}
+
 PYTHON_BIN="$(command -v python3 || true)"
 if [ -z "${PYTHON_BIN}" ] && [ -x "/usr/bin/python3" ]; then
     PYTHON_BIN="/usr/bin/python3"
 fi
 
 PORT_FILE=""
-OLD_PORT=""
+TCP_FILE=""
+OLD_PORT="8393"
+OLD_TCP="0"
 NEW_PORT=""
+NEW_TCP=""
+
 if [ -n "${TRIM_PKGVAR:-}" ]; then
     PORT_FILE="${TRIM_PKGVAR}/port.conf"
+    TCP_FILE="${TRIM_PKGVAR}/tcp_enabled.conf"
     if [ -r "${PORT_FILE}" ]; then
-        OLD_PORT="$(head -n 1 "${PORT_FILE}" 2>/dev/null | tr -d '[:space:]')"
+        saved_p="$(head -n 1 "${PORT_FILE}" 2>/dev/null | tr -d '[:space:]')"
+        if [[ "${saved_p}" =~ ^[0-9]+$ ]] && [ "${saved_p}" -ge 1024 ] && [ "${saved_p}" -le 65535 ]; then
+            OLD_PORT="${saved_p}"
+        fi
     fi
+    if [ -r "${TCP_FILE}" ]; then
+        saved_t="$(parse_bool_flag "$(head -n 1 "${TCP_FILE}" 2>/dev/null)")"
+        if [ -n "${saved_t}" ]; then
+            OLD_TCP="${saved_t}"
+        fi
+    fi
+fi
+
+NEW_TCP="$(parse_bool_flag "${wizard_tcp_mode:-}")"
+if [ -z "${NEW_TCP}" ]; then
+    NEW_TCP="${OLD_TCP}"
 fi
 
 if [ -n "${wizard_port:-}" ]; then
@@ -39,16 +68,111 @@ if [ -n "${wizard_port:-}" ]; then
         exit 1
     fi
     NEW_PORT="${wizard_port}"
-    # 新端口与当前运行端口不同时，提前检测是否已被其他服务占用，避免停掉现网服务
-    if [ "${NEW_PORT}" != "${OLD_PORT}" ] && port_in_use "${NEW_PORT}"; then
-        write_temp_log "新端口 ${NEW_PORT} 已被其他服务占用，已保留原端口配置，请更换其他空闲端口。"
-        exit 1
-    fi
+else
+    NEW_PORT="${OLD_PORT}"
 fi
 
 RESET_PW=0
+PW_ACTION="$(printf '%s' "${wizard_pw_action:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 NEW_RESET_PW="${wizard_reset_password:-}"
-if [ -n "${NEW_RESET_PW}" ]; then
+HAS_EXISTING_PW=0
+CFG_CORRUPT=0
+
+# 预检现有配置文件：检测是否已设置有效口令，并在非空配置 JSON 损坏时先备份再拒绝覆写以保护账号数据
+if [ -n "${TRIM_PKGVAR:-}" ] && [ -f "${TRIM_PKGVAR}/wps-config.json" ] && [ -n "${PYTHON_BIN}" ]; then
+    CFG_CHECK_OUT="$("${PYTHON_BIN}" - "${TRIM_PKGVAR}/wps-config.json" <<'PY' 2>/dev/null || echo "ERR"
+import datetime, json, os, secrets, sys
+
+p = sys.argv[1]
+try:
+    size = os.path.getsize(p)
+except OSError:
+    size = 0
+if size == 0:
+    print("EMPTY")
+    sys.exit(0)
+try:
+    with open(p, encoding="utf-8") as f:
+        d = json.load(f)
+    if not isinstance(d, dict):
+        raise ValueError("root not dict")
+except Exception:
+    try:
+        with open(p, "rb") as rf:
+            raw = rf.read()
+        ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+        bak = f"{p}.corrupt.{ts}.{secrets.token_hex(2)}.bak"
+        fd = os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as bf:
+            bf.write(raw)
+            bf.flush()
+            os.fsync(bf.fileno())
+        os.chmod(bak, 0o600)
+    except OSError:
+        pass
+    print("CORRUPT")
+    sys.exit(0)
+
+a = d.get("auth") if isinstance(d.get("auth"), dict) else {}
+ok = bool(a.get("enabled")) and bool(str(a.get("password_hash") or "").strip()) and bool(str(a.get("password_salt") or "").strip())
+print("HAS_PW" if ok else "NO_PW")
+PY
+)"
+    case "${CFG_CHECK_OUT}" in
+        CORRUPT*)
+            CFG_CORRUPT=1
+            write_temp_log "检测到配置文件 wps-config.json 格式异常，已自动备份原文件并中止修改以保护已有账号数据，请检查配置目录。"
+            exit 1
+            ;;
+        HAS_PW*)
+            HAS_EXISTING_PW=1
+            ;;
+    esac
+fi
+
+if [ "${PW_ACTION}" = "reset" ]; then
+    if [ -z "${NEW_RESET_PW}" ]; then
+        write_temp_log "您选择了「重置访问口令」，请在下方填写 6–128 位新口令；如无需改动口令，请选择「保持当前访问口令不变」。"
+        exit 1
+    fi
+    RESET_PW=1
+elif [ "${PW_ACTION}" = "keep" ]; then
+    # 首次开启独立端口且此前从未设过口令时，若用户填写了新口令则允许初始化；已有口令时严格忽略平台回填值
+    if [ "${HAS_EXISTING_PW}" -eq 0 ] && [ -n "${NEW_RESET_PW}" ]; then
+        RESET_PW=1
+    else
+        RESET_PW=0
+    fi
+else
+    # 未传 wizard_pw_action 时（CLI 或旧版调用）保持向后兼容：填写了新口令即重置
+    if [ -n "${NEW_RESET_PW}" ]; then
+        RESET_PW=1
+    fi
+fi
+
+# 二重防护：若上次在应用配置里选过 reset 并保存，飞牛平台下次打开可能同时回填 wizard_pw_action=reset 与旧口令；
+# 当检测到用户本次是在调整网络模式/端口，且传入口令的 HMAC 指纹与上次应用配置提交值完全相同时，自动跳过重置以保护 Web 端修改过的新口令
+if [ "${RESET_PW}" -eq 1 ] && [ "${PW_ACTION}" = "reset" ] && [ "${HAS_EXISTING_PW}" -eq 1 ] \
+   && { [ "${NEW_TCP}" != "${OLD_TCP}" ] || [ "${NEW_PORT}" != "${OLD_PORT}" ]; } \
+   && [ -n "${TRIM_PKGVAR:-}" ] && [ -f "${TRIM_PKGVAR}/.wizard_pw_state.json" ] && [ -n "${PYTHON_BIN}" ]; then
+    if WPSSIGN_CHECK_PW="${NEW_RESET_PW}" "${PYTHON_BIN}" - "${TRIM_PKGVAR}/.wizard_pw_state.json" <<'PY' >/dev/null 2>&1
+import hashlib, hmac, json, os, sys
+with open(sys.argv[1], encoding="utf-8") as sf:
+    st = json.load(sf)
+key = str(st.get("key") or "")
+last_h = str(st.get("last_reset_hmac") or "")
+pw = os.environ.get("WPSSIGN_CHECK_PW", "")
+if not key or not last_h or not pw:
+    sys.exit(1)
+cur_h = hmac.new(bytes.fromhex(key), pw.encode("utf-8"), hashlib.sha256).hexdigest()
+sys.exit(0 if hmac.compare_digest(cur_h, last_h) else 1)
+PY
+    then
+        RESET_PW=0
+    fi
+fi
+
+if [ "${RESET_PW}" -eq 1 ]; then
     PW_LEN="${#NEW_RESET_PW}"
     if [ "${PW_LEN}" -lt 6 ] || [ "${PW_LEN}" -gt 128 ]; then
         write_temp_log "新 Web 访问口令长度须在 6 至 128 个字符之间。"
@@ -58,7 +182,20 @@ if [ -n "${NEW_RESET_PW}" ]; then
         write_temp_log "未找到 python3 运行环境，无法更新访问口令。"
         exit 1
     fi
-    RESET_PW=1
+fi
+
+# 开启独立 TCP 端口直连时，强校验口令已设置（或本次同时填写）且目标端口空闲
+if [ "${NEW_TCP}" = "1" ]; then
+    if [ "${RESET_PW}" -eq 0 ] && [ "${HAS_EXISTING_PW}" -eq 0 ]; then
+        write_temp_log "开启独立 TCP 端口直连必须先设置 6–128 位 Web 访问口令，请在下方填写访问口令后保存。"
+        exit 1
+    fi
+
+    # 当原先未开 TCP 或新端口不同于原监听端口时，提前检测端口是否被占用，避免停掉现网服务
+    if { [ "${OLD_TCP}" != "1" ] || [ "${NEW_PORT}" != "${OLD_PORT}" ]; } && port_in_use "${NEW_PORT}"; then
+        write_temp_log "独立端口 ${NEW_PORT} 已被其他服务占用，已保留原配置，请更换其他空闲端口。"
+        exit 1
+    fi
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -72,45 +209,46 @@ if [ -x "${MAIN_SCRIPT}" ] && "${MAIN_SCRIPT}" status >/dev/null 2>&1; then
     WAS_RUNNING=1
 fi
 
-if [ -n "${NEW_PORT}" ] && [ -n "${TRIM_PKGVAR:-}" ]; then
+if [ -n "${TRIM_PKGVAR:-}" ]; then
     mkdir -p "${TRIM_PKGVAR}"
     chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+    printf "%s\n" "${NEW_TCP}" > "${TCP_FILE}"
+    chmod 600 "${TCP_FILE}" 2>/dev/null || true
     printf "%s\n" "${NEW_PORT}" > "${PORT_FILE}"
     chmod 600 "${PORT_FILE}" 2>/dev/null || true
 fi
 
-# 若请求重置访问口令，先停止运行中的服务再原子写入新口令哈希（避免进程内存缓存覆写并清空旧会话）
+# 先停止运行中的服务再原子写入新口令哈希（避免进程内存缓存覆写并清空旧会话）
 if [ "${WAS_RUNNING}" -eq 1 ] && [ -x "${MAIN_SCRIPT}" ]; then
     "${MAIN_SCRIPT}" stop >/dev/null 2>&1 || true
 fi
 
 if [ "${RESET_PW}" -eq 1 ] && [ -n "${TRIM_PKGVAR:-}" ]; then
-    mkdir -p "${TRIM_PKGVAR}"
-    chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
-    if ! WPSSIGN_INIT_PW="${NEW_RESET_PW}" WPSSIGN_CFG_PATH="${TRIM_PKGVAR}/wps-config.json" "${PYTHON_BIN}" - <<'PY'
-import hashlib, json, os, secrets
+    if ! WPSSIGN_INIT_PW="${NEW_RESET_PW}" WPSSIGN_CFG_PATH="${TRIM_PKGVAR}/wps-config.json" WPSSIGN_STATE_PATH="${TRIM_PKGVAR}/.wizard_pw_state.json" "${PYTHON_BIN}" - <<'PY'
+import hashlib, hmac, json, os, secrets
 
 pw = os.environ.get("WPSSIGN_INIT_PW", "")
 cfg_path = os.environ.get("WPSSIGN_CFG_PATH", "")
+st_path = os.environ.get("WPSSIGN_STATE_PATH", "")
 if not (6 <= len(pw) <= 128) or not cfg_path:
     raise SystemExit(1)
 
 data = {}
-if os.path.exists(cfg_path):
-    try:
-        with open(cfg_path, encoding="utf-8") as f:
-            loaded = json.load(f)
-            if isinstance(loaded, dict):
-                data = loaded
-    except Exception:
-        data = {}
+if os.path.exists(cfg_path) and os.path.getsize(cfg_path) > 0:
+    with open(cfg_path, encoding="utf-8") as f:
+        loaded = json.load(f)
+    if not isinstance(loaded, dict):
+        raise SystemExit(1)
+    data = loaded
 
+prev_auth = data.get("auth") if isinstance(data.get("auth"), dict) else {}
 salt = secrets.token_hex(16)
 dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), bytes.fromhex(salt), 200000).hex()
 data["auth"] = {
     "enabled": True,
     "password_hash": dk,
     "password_salt": salt,
+    "gateway_require_password": bool(prev_auth.get("gateway_require_password")),
 }
 
 tmp = f"{cfg_path}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
@@ -128,25 +266,56 @@ except Exception:
     except OSError:
         pass
     raise
+
+# 记录本次应用配置提交口令的本地 HMAC 指纹（绝不存明文），供下次识别平台回填值
+if st_path:
+    st_key = ""
+    if os.path.exists(st_path):
+        try:
+            with open(st_path, encoding="utf-8") as osf:
+                old_st = json.load(osf)
+            if isinstance(old_st, dict):
+                st_key = str(old_st.get("key") or "")
+        except Exception:
+            st_key = ""
+    if len(st_key) != 64:
+        st_key = secrets.token_hex(32)
+    pw_hmac = hmac.new(bytes.fromhex(st_key), pw.encode("utf-8"), hashlib.sha256).hexdigest()
+    st_tmp = f"{st_path}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+    sfd = os.open(st_tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(sfd, "w", encoding="utf-8") as sf:
+            json.dump({"key": st_key, "last_reset_hmac": pw_hmac}, sf)
+            sf.flush()
+            os.fsync(sf.fileno())
+        os.replace(st_tmp, st_path)
+        os.chmod(st_path, 0o600)
+    except Exception:
+        try:
+            os.unlink(st_tmp)
+        except OSError:
+            pass
 PY
     then
         if [ "${WAS_RUNNING}" -eq 1 ] && [ -x "${MAIN_SCRIPT}" ]; then
             "${MAIN_SCRIPT}" start >/dev/null 2>&1 || true
         fi
-        write_temp_log "重置 Web 访问口令失败，请检查应用数据目录权限。"
+        write_temp_log "更新 Web 访问口令失败，请检查应用数据目录权限。"
         exit 1
     fi
 fi
 
 if [ "${WAS_RUNNING}" -eq 1 ] && [ -x "${MAIN_SCRIPT}" ]; then
-    if ! "${MAIN_SCRIPT}" start >/dev/null 2>&1; then
-        # 启动新端口失败时回滚旧端口并尝试恢复原服务
-        if [ -n "${OLD_PORT}" ] && [ -n "${PORT_FILE}" ]; then
+    if ! wizard_tcp_mode="${NEW_TCP}" wizard_port="${NEW_PORT}" "${MAIN_SCRIPT}" start >/dev/null 2>&1; then
+        # 启动失败时自动回滚旧模式与旧端口并尝试恢复原服务
+        if [ -n "${TRIM_PKGVAR:-}" ]; then
+            printf "%s\n" "${OLD_TCP}" > "${TCP_FILE}"
+            chmod 600 "${TCP_FILE}" 2>/dev/null || true
             printf "%s\n" "${OLD_PORT}" > "${PORT_FILE}"
             chmod 600 "${PORT_FILE}" 2>/dev/null || true
-            wizard_port="${OLD_PORT}" "${MAIN_SCRIPT}" start >/dev/null 2>&1 || true
+            wizard_tcp_mode="${OLD_TCP}" wizard_port="${OLD_PORT}" "${MAIN_SCRIPT}" start >/dev/null 2>&1 || true
         fi
-        write_temp_log "切换到新端口 ${NEW_PORT:-} 失败（可能已被占用），已尝试恢复原端口 ${OLD_PORT:-}。"
+        write_temp_log "应用新网络配置失败（端口 ${NEW_PORT} 可能已被占用），已自动回滚并恢复原服务。"
         exit 1
     fi
 fi

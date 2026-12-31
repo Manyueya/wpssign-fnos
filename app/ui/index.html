@@ -42,7 +42,7 @@
   --r-sm:10px;
 }
 @media (prefers-color-scheme: dark){
-  :root{
+  :root:not([data-theme="light"]){
     --bg:#0b1120;
     --card:#111827;
     --card-sub:#162032;
@@ -76,6 +76,46 @@
     --shadow-lg:0 16px 44px rgba(0,0,0,.55);
   }
 }
+:root[data-theme="dark"]{
+  --bg:#0b1120;
+  --card:#111827;
+  --card-sub:#162032;
+  --line:#1f2c42;
+  --line-strong:#314260;
+  --txt:#f1f5f9;
+  --txt-2:#cbd5e1;
+  --muted:#94a3b8;
+  --brand:#5b83ff;
+  --brand-h:#466ff2;
+  --brand-soft:rgba(91,131,255,.16);
+  --brand-line:rgba(91,131,255,.34);
+  --ok:#4ade80;
+  --ok-bg:rgba(34,197,94,.14);
+  --ok-line:rgba(74,222,128,.28);
+  --warn:#fbbf24;
+  --warn-bg:rgba(245,158,11,.15);
+  --warn-line:rgba(251,191,36,.30);
+  --bad:#f87171;
+  --bad-bg:rgba(239,68,68,.16);
+  --bad-line:rgba(248,113,113,.32);
+  --gold:#fcd34d;
+  --gold-bg:rgba(245,158,11,.15);
+  --gold-line:rgba(252,211,77,.28);
+  --ghost-bg:#1c2840;
+  --ghost-h:#253552;
+  --input-bg:#0d1424;
+  --log-bg:#070c17;
+  --log-txt:#cbd5e1;
+  --shadow:0 1px 2px rgba(0,0,0,.24),0 8px 24px rgba(0,0,0,.28);
+  --shadow-lg:0 16px 44px rgba(0,0,0,.55);
+}
+.diag-bar{
+  margin-top:8px;padding:7px 10px;border-radius:9px;
+  background:var(--card-sub);border:1px solid var(--line);
+  font-size:11.5px;color:var(--muted);line-height:1.5;
+  display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;
+}
+.diag-bar span{white-space:nowrap}
 
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{min-height:100%}
@@ -595,6 +635,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   display:grid;grid-template-columns:1fr 1fr;gap:4px;
   background:var(--ghost-bg);padding:4px;border-radius:11px;margin-bottom:16px;
 }
+.seg.seg-3{grid-template-columns:repeat(3,1fr)}
 .seg button{
   border:0;border-radius:8px;padding:7px 10px;font-size:12.5px;font-weight:600;
   background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s;
@@ -744,6 +785,17 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   .acc-ops > .btn:first-child{flex:1}
   .task-row{padding:11px 13px}
   .drawer{width:100vw}
+}
+
+/* ---------- 飞牛桌面内置 iframe 窗口紧凑适配（须置于基础样式之后确保生效） ---------- */
+@media (min-width:601px) and (max-height:700px){
+  .app{padding:12px 16px 24px}
+  .topbar{margin-bottom:10px}
+  .sec-hd{margin:12px 0 8px}
+  .acc-card{padding:12px 14px}
+  .acc-metrics{margin-top:7px}
+  .task-row{padding:8px 14px}
+  .foot{margin-top:10px}
 }
 </style>
 </head>
@@ -900,7 +952,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   </section>
 
   <footer class="foot">
-    <span id="footVer">v1.2.5</span>
+    <span id="footVer">v1.3.0</span>
     <span>·</span>
     <button class="foot-link" id="btnFootFeedback" type="button" title="点击复制反馈邮箱">反馈：<span id="footEmail">1182248344@qq.com</span></button>
     <span id="footRepoSep" hidden>·</span>
@@ -918,6 +970,16 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       </button>
     </div>
     <div class="drawer-bd">
+      <!-- 0. 外观主题（适配飞牛桌面深浅色切换） -->
+      <div class="drawer-sec" id="secAppearance">
+        <div class="drawer-sec-title"><span>外观主题</span></div>
+        <div class="seg seg-3" role="tablist" aria-label="外观主题选择" style="margin-bottom:0">
+          <button type="button" id="themeBtnAuto" data-theme-choice="auto">跟随系统</button>
+          <button type="button" id="themeBtnLight" data-theme-choice="light">浅色</button>
+          <button type="button" id="themeBtnDark" data-theme-choice="dark">深色</button>
+        </div>
+      </div>
+
       <!-- 1. 定时自动签到 -->
       <div class="drawer-sec">
         <div class="drawer-sec-title"><span>定时自动签到</span></div>
@@ -978,10 +1040,10 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 
         <div class="field">
           <div class="field-label">
-            <span id="notifyTargetLabel">Webhook 地址</span>
-            <div class="row-gap" id="notifyTargetState" hidden>
-              <span class="badge ok" id="notifyTargetMasked">已配置</span>
-              <button class="btn xs danger-soft" id="btnClearTarget" type="button">清空</button>
+            <span id="notifyTargetLabel" style="flex-shrink:0">Webhook 地址</span>
+            <div class="row-gap" id="notifyTargetState" hidden style="flex-wrap:nowrap;min-width:0;max-width:100%">
+              <span class="badge ok" id="notifyTargetMasked" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">已配置</span>
+              <button class="btn xs danger-soft" id="btnClearTarget" type="button" style="flex-shrink:0">清空</button>
             </div>
           </div>
           <div class="input-group">
@@ -1016,16 +1078,27 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <div class="inline-msg" id="notifyTestResult" hidden></div>
       </div>
 
-      <!-- 4. 访问安全（默认强制开启 Web 访问口令） -->
+      <!-- 4. 访问安全（飞牛统一网关免密 + 可选二次口令 / 独立端口强制口令） -->
       <div class="drawer-sec">
         <div class="drawer-sec-title">
-          <span>访问安全（强制口令保护）</span>
-          <span class="badge ok" id="authStatusBadge">已开启保护</span>
+          <span>访问安全</span>
+          <span class="badge ok" id="authStatusBadge">飞牛网关免密已生效</span>
         </div>
-        <div class="help-text" style="margin-top:0;margin-bottom:11px">为保障局域网与远程访问安全，全部业务与管理接口默认始终受访问口令保护（PBKDF2-HMAC-SHA256 + HttpOnly 会话 + 防爆破限流）。</div>
+        <div class="help-text" id="authAccessDesc" style="margin-top:0;margin-bottom:11px">当前通过飞牛统一网关内置安全接入，默认复用 NAS 管理员登录态免二次输密；如开启独立 TCP 端口直连，端口侧将始终强制要求 Web 访问口令保护。</div>
+
+        <div class="field" id="authGwToggleRow" hidden>
+          <label class="sw" style="width:100%;justify-content:space-between;gap:12px">
+            <span class="sw-text" style="flex:1;min-width:0;line-height:1.4">通过飞牛网关访问时也需输入二次口令</span>
+            <span style="flex-shrink:0;display:inline-flex;align-items:center">
+              <input type="checkbox" id="setGwRequirePwd">
+              <span class="sw-track"></span>
+            </span>
+          </label>
+          <div class="help-text" style="margin-top:5px">默认关闭（飞牛管理员点开即用）；开启后进入应用前需再输入一次下方应用口令，关闭不影响独立端口强制口令保护。</div>
+        </div>
 
         <div id="authManagePane">
-          <div class="field">
+          <div class="field" id="authCurPwdField">
             <div class="field-label"><span>当前口令</span></div>
             <div class="input-group">
               <input class="input" type="password" id="authCurPwd" autocomplete="current-password" placeholder="修改口令时必填">
@@ -1035,7 +1108,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
             </div>
           </div>
           <div class="field">
-            <div class="field-label"><span>新口令（6–128 位）</span></div>
+            <div class="field-label"><span id="authNewPwdLabel">新口令（6–128 位）</span></div>
             <div class="input-group">
               <input class="input" type="password" id="authChangePwd" autocomplete="new-password" placeholder="输入新的 6–128 位访问口令">
               <button class="eye-btn" type="button" data-eye="authChangePwd" aria-label="显示或隐藏新口令">
@@ -1050,7 +1123,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         </div>
 
         <div class="inline-msg" id="authSecMsg" hidden></div>
-        <div class="help-text">如忘记口令，可在飞牛「应用配置」中直接填写新口令重置，或在 NAS 本机删除 <code>wps-config.json</code> 中的 <code>auth</code> 字段并重启应用后重新初始化。</div>
+        <div class="help-text">独立端口开关、端口修改及忘记口令重置均可在飞牛「应用配置」中一键调整（留空重置口令不会改动现有口令）。</div>
       </div>
 
       <!-- 5. 手动导入 / 运行日志 / 关于 -->
@@ -1077,7 +1150,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         <div class="row-between" style="padding:8px 2px 0">
           <div style="font-size:12.5px;color:var(--muted)">
             <b style="color:var(--txt)" id="aboutAppName">WPS 签到助手（第三方）</b>
-            <span id="aboutVer" style="margin-left:6px">v1.2.5</span>
+            <span id="aboutVer" style="margin-left:6px">v1.3.0</span>
           </div>
           <div class="row-gap">
             <a class="btn xs ghost" id="btnAboutRepo" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none" hidden>GitHub</a>
@@ -1089,6 +1162,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
           <button class="btn xs ghost" id="btnCopyEmail" type="button">复制邮箱</button>
         </div>
         <div class="help-text" style="padding:0 2px;margin-top:4px">反馈问题时可附上上方「运行日志查看器」复制的日志（已自动脱敏，不含 Cookie 与密钥）。</div>
+        <div class="diag-bar" id="runtimeDiagLine">运行自检：加载中…</div>
       </div>
     </div>
   </aside>
@@ -1360,7 +1434,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     </div>
 
     <div class="inline-msg err" id="lockErrBox" hidden style="margin-top:12px"></div>
-    <div class="auth-lock-foot">如忘记口令，可在飞牛「应用配置」中直接重置口令，或删除本机 <code>wps-config.json</code> 中的 <code>auth</code> 字段后重启应用。</div>
+    <div class="auth-lock-foot" id="authLockFoot">如忘记口令，可在飞牛「应用配置」中直接重置口令，或删除本机 <code>wps-config.json</code> 中的 <code>auth</code> 字段后重启应用。</div>
   </div>
 </div>
 
@@ -1419,11 +1493,18 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   };
 
   var STATE = {
-    version: "1.2.5",
+    version: "1.3.0",
     app_name: "WPS 签到助手（第三方）",
     feedback_email: "1182248344@qq.com",
     repo_url: "",
     points_mall_url: DEFAULT_POINTS_MALL_URL,
+    via_gateway: false,
+    gateway_user: "",
+    gateway_require_password: false,
+    password_configured: false,
+    tcp_enabled: false,
+    tcp_port: 8393,
+    scheduler_heartbeat: "",
     auth_enabled: true,
     today: "",
     auto_sign: true,
@@ -1510,6 +1591,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     var opts = { method: method, headers: {}, credentials: "same-origin" };
     if(method !== "GET" && method !== "HEAD"){
       opts.headers["Content-Type"] = "application/json";
+      opts.headers["X-Requested-With"] = "XMLHttpRequest";
       opts.body = JSON.stringify(body == null ? {} : body);
     }
     return fetch(reqUrl, opts).then(function(res){
@@ -1520,7 +1602,9 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
         if(typeof data !== "object" || data === null) data = { ok: res.ok, data: data };
         if(typeof data.ok === "undefined") data.ok = res.ok;
         data._status = res.status;
-        if(res.status === 401 && data.auth_required){
+        if(res.status === 403 && data.forbidden){
+          enterForbiddenState(data.msg || "仅 NAS 管理员可访问本应用");
+        } else if(res.status === 401 && data.auth_required){
           enterLockedState(data.msg || "请先输入访问口令登录", !!data.setup_required);
         }
         return data;
@@ -1673,7 +1757,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   /* ==================== 主界面渲染 ==================== */
   function renderTopbar(){
     var appName = STATE.app_name || "WPS 签到助手（第三方）";
-    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.2.5";
+    var ver = STATE.version ? ("v" + String(STATE.version).replace(/^v/i, "")) : "v1.3.0";
     $("appTitle").textContent = appName;
     $("lockAppName").textContent = appName;
     $("aboutAppName").textContent = appName;
@@ -1702,8 +1786,15 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     var unsignedCount = accs.filter(function(a){ return !a.today_signed && !isAccountExpired(a); }).length;
 
     var parts = [];
+    var pausedCount = accs.filter(function(a){ return a.auto_enabled === false; }).length;
     if(STATE.auto_sign){
-      parts.push("每天 " + (STATE.auto_time || "07:30") + " 自动签到");
+      if(accs.length && pausedCount === accs.length){
+        parts.push("所有账号已暂停自动签到");
+      } else if(pausedCount > 0){
+        parts.push("每天 " + (STATE.auto_time || "07:30") + " 自动签到（已暂停 " + pausedCount + " 个）");
+      } else {
+        parts.push("每天 " + (STATE.auto_time || "07:30") + " 自动签到");
+      }
     } else {
       parts.push("自动签到已关闭");
     }
@@ -1848,6 +1939,9 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       } else if(!expired && !running && a.valid == null){
         badges += '<span class="badge warn">待检测</span>';
       }
+      if(!expired && a.auto_enabled === false){
+        badges += '<span class="badge muted">已暂停自动</span>';
+      }
       if(!expired && a.vip_active === true && a.vip_name){
         var expShort = a.vip_expire_date ? (" 至 " + a.vip_expire_date) : "";
         badges += '<span class="badge ok">' + esc(a.vip_name + expShort) + "</span>";
@@ -1925,6 +2019,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
                   '<button type="button" data-act="reauth-qr" data-id="' + esc(aid) + '">重新扫码续期</button>' +
                   '<button type="button" data-act="reauth-manual" data-id="' + esc(aid) + '">手动更新 Cookie</button>' +
                   '<button type="button" data-act="rename" data-id="' + esc(aid) + '">修改备注名</button>' +
+                  '<button type="button" data-act="toggle-auto" data-id="' + esc(aid) + '">' + (a.auto_enabled === false ? "恢复自动签到" : "暂停自动签到") + '</button>' +
                   '<button type="button" data-act="check-one" data-id="' + esc(aid) + '">检测有效性</button>' +
                   '<button type="button" data-act="view-logs" data-id="' + esc(aid) + '">查看本次日志</button>' +
                   '<button type="button" data-act="view-history" data-id="' + esc(aid) + '">近 14 天记录</button>' +
@@ -2027,16 +2122,161 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     $("notifyTestResult").hidden = true;
     updateNotifyChannelUI();
     updateAuthSettingsUI();
+    updateThemeButtonsUI();
+    renderRuntimeDiag();
     renderRecentLogs();
+  }
+
+  var THEME_STORAGE_KEY = "wpssign_theme";
+  var currentThemeMode = "auto";
+  function getSavedTheme(){
+    try {
+      var v = localStorage.getItem(THEME_STORAGE_KEY);
+      if(v === "light" || v === "dark" || v === "auto") return v;
+    } catch(e){}
+    return "auto";
+  }
+
+  function applyTheme(mode, persist){
+    var m = (mode === "light" || mode === "dark") ? mode : "auto";
+    currentThemeMode = m;
+    if(m === "auto") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", m);
+    if(persist){
+      try { localStorage.setItem(THEME_STORAGE_KEY, m); } catch(e){}
+    }
+    updateThemeButtonsUI();
+  }
+
+  function updateThemeButtonsUI(){
+    var cur = currentThemeMode || getSavedTheme();
+    var map = { auto: "themeBtnAuto", light: "themeBtnLight", dark: "themeBtnDark" };
+    Object.keys(map).forEach(function(k){
+      var el = $(map[k]);
+      if(el) el.classList.toggle("on", cur === k);
+    });
+  }
+
+  function renderRuntimeDiag(){
+    var el = $("runtimeDiagLine");
+    if(!el) return;
+    var proto = window.location.protocol === "https:" ? "HTTPS" : "HTTP";
+    var channel = STATE.via_gateway ? ("飞牛统一网关（" + proto + "）") : ("独立端口（" + proto + "）");
+    var tcpState = STATE.tcp_enabled ? ("端口 " + (STATE.tcp_port || 8393) + " 已开") : "已关闭";
+    var hb = STATE.scheduler_heartbeat || "待记录";
+    el.innerHTML =
+      "<span>自检：" + esc(channel) + "</span>" +
+      "<span>独立端口：" + esc(tcpState) + "</span>" +
+      "<span>调度心跳：" + esc(hb) + "</span>";
+  }
+
+  function toggleAccountAuto(id){
+    var acc = findAccountById(id);
+    if(!acc) return;
+    var nextVal = acc.auto_enabled === false;
+    apiRequest("PUT", "./api/accounts/" + encodeURIComponent(id), { auto_enabled: nextVal }).then(function(d){
+      if(!d.ok){
+        toast(d.msg || "更新自动签到状态失败", "err");
+        return;
+      }
+      toast(d.msg || (nextVal ? "已恢复自动签到" : "已暂停自动签到"), "ok");
+      fetchState();
+    });
   }
 
   function updateAuthSettingsUI(){
     var badge = $("authStatusBadge");
-    badge.textContent = "已开启保护";
-    badge.className = "badge ok";
+    var desc = $("authAccessDesc");
+    var tcpTxt = STATE.tcp_enabled
+      ? ("独立 TCP 端口：已开启（端口 " + esc(STATE.tcp_port || 8393) + "，强制口令保护）")
+      : "独立 TCP 端口：已关闭（零端口占用）";
+    if(STATE.via_gateway){
+      if(STATE.gateway_require_password){
+        badge.textContent = "网关 + 二次口令";
+        badge.className = "badge ok";
+      } else {
+        badge.textContent = "飞牛网关免密已生效";
+        badge.className = "badge ok";
+      }
+      var gwUser = STATE.gateway_user ? ("（" + STATE.gateway_user + "）") : "";
+      desc.textContent = "当前以飞牛管理员" + gwUser + "通过统一网关内置安全接入；" + tcpTxt + "。";
+      $("authGwToggleRow").hidden = false;
+      $("setGwRequirePwd").checked = !!STATE.gateway_require_password;
+    } else {
+      badge.textContent = "独立端口强制口令";
+      badge.className = "badge ok";
+      desc.textContent = "当前通过独立 TCP 端口访问，全部业务与管理接口强制受 Web 访问口令保护（PBKDF2-HMAC-SHA256 + 防爆破限流）。";
+      $("authGwToggleRow").hidden = true;
+    }
+
+    var hasPwd = !!STATE.password_configured;
+    $("authCurPwdField").hidden = !hasPwd;
+    $("authNewPwdLabel").textContent = hasPwd ? "新口令（6–128 位）" : "设置应用访问口令（6–128 位）";
+    $("authChangePwd").placeholder = hasPwd ? "输入新的 6–128 位访问口令" : "设置后可用于网关二次口令或独立端口登录";
+    $("btnAuthChange").textContent = hasPwd ? "修改口令" : "设置口令";
+    $("btnAuthLogout").hidden = !(STATE.auth_enabled && hasPwd);
     $("authCurPwd").value = "";
     $("authChangePwd").value = "";
     $("authSecMsg").hidden = true;
+  }
+
+  function onGwRequirePwdChange(){
+    var want = !!$("setGwRequirePwd").checked;
+    if(want && !STATE.password_configured){
+      var draftPwd = $("authChangePwd").value;
+      if(!draftPwd){
+        $("setGwRequirePwd").checked = false;
+        showAuthSecMsg("请先在下方输入 6–128 位应用访问口令，再打开网关二次口令开关（或直接点「设置口令」）", "warn");
+        $("authChangePwd").focus();
+        return;
+      }
+      if(draftPwd.length < 6 || draftPwd.length > 128){
+        $("setGwRequirePwd").checked = false;
+        showAuthSecMsg("访问口令长度需在 6 至 128 个字符之间", "err");
+        $("authChangePwd").focus();
+        return;
+      }
+      $("setGwRequirePwd").disabled = true;
+      apiRequest("POST", "./api/auth/password", {
+        action: "gateway_policy",
+        require_password: true,
+        new_password: draftPwd
+      }).then(function(d){
+        $("setGwRequirePwd").disabled = false;
+        if(!d.ok){
+          $("setGwRequirePwd").checked = false;
+          showAuthSecMsg(d.msg || "开启失败", "err");
+          return;
+        }
+        STATE.password_configured = true;
+        STATE.gateway_require_password = true;
+        STATE.auth_enabled = true;
+        updateAuthSettingsUI();
+        renderTopbar();
+        showAuthSecMsg(d.msg || "已开启飞牛网关二次口令保护", "ok");
+        toast("已开启飞牛网关二次口令保护", "ok");
+      });
+      return;
+    }
+
+    $("setGwRequirePwd").disabled = true;
+    apiRequest("POST", "./api/auth/password", {
+      action: "gateway_policy",
+      require_password: want
+    }).then(function(d){
+      $("setGwRequirePwd").disabled = false;
+      if(!d.ok){
+        $("setGwRequirePwd").checked = !want;
+        showAuthSecMsg(d.msg || "更新策略失败", "err");
+        return;
+      }
+      STATE.gateway_require_password = !!d.gateway_require_password;
+      STATE.auth_enabled = (typeof d.auth_enabled === "boolean") ? d.auth_enabled : ((!STATE.via_gateway) || STATE.gateway_require_password);
+      updateAuthSettingsUI();
+      renderTopbar();
+      showAuthSecMsg(d.msg || "安全策略已更新", "ok");
+      toast(STATE.gateway_require_password ? "已开启网关二次口令保护" : "已恢复飞牛网关管理员免密", "ok");
+    });
   }
 
   function showAuthSecMsg(msg, kind){
@@ -2047,9 +2287,10 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   }
 
   function changeAuthPassword(){
+    var hasPwd = !!STATE.password_configured;
     var cur = $("authCurPwd").value;
     var next = $("authChangePwd").value;
-    if(!cur){
+    if(hasPwd && !cur){
       showAuthSecMsg("请先输入当前口令", "err");
       return;
     }
@@ -2059,20 +2300,47 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     }
     var btn = $("btnAuthChange");
     btn.disabled = true;
-    apiRequest("POST", "./api/auth/password", {
+    var payload = {
       action: "set",
       current_password: cur,
       new_password: next
-    }).then(function(d){
+    };
+    apiRequest("POST", "./api/auth/password", payload).then(function(d){
       btn.disabled = false;
       if(!d.ok){
-        showAuthSecMsg(d.msg || "修改口令失败", "err");
+        showAuthSecMsg(d.msg || (hasPwd ? "修改口令失败" : "设置口令失败"), "err");
         return;
       }
+      STATE.password_configured = true;
+      if(typeof d.gateway_require_password === "boolean") STATE.gateway_require_password = d.gateway_require_password;
+      if(typeof d.auth_enabled === "boolean") STATE.auth_enabled = d.auth_enabled;
       updateAuthSettingsUI();
-      showAuthSecMsg(d.msg || "访问口令已修改", "ok");
-      toast("访问口令已修改", "ok");
+      renderTopbar();
+      showAuthSecMsg(d.msg || (hasPwd ? "访问口令已修改" : "应用访问口令设置成功"), "ok");
+      toast(hasPwd ? "访问口令已修改" : "应用访问口令设置成功", "ok");
     });
+  }
+
+  function enterForbiddenState(msg){
+    if(statePollTimer){ clearTimeout(statePollTimer); statePollTimer = null; }
+    authLocked = true;
+    STATE.accounts = [];
+    STATE.recent_logs = [];
+    STATE.running_job = null;
+    closeSettingsDrawer();
+    closeAuthModal();
+    closeRenameModal();
+    closeTextModal();
+    closeVipGuideModal();
+    closeConfirm();
+    $("lockAppName").textContent = STATE.app_name || "WPS 签到助手（第三方）";
+    $("lockSubDesc").textContent = "访问受限 · 仅限飞牛 NAS 管理员使用";
+    $("lockLoginPane").hidden = true;
+    $("lockSetupPane").hidden = true;
+    $("authLockFoot").hidden = true;
+    $("lockErrBox").textContent = msg || "仅 NAS 管理员可访问本应用（请使用飞牛管理员账号登录后从桌面打开）";
+    $("lockErrBox").hidden = false;
+    $("authLockScreen").hidden = false;
   }
 
   function enterLockedState(msg, setupRequired){
@@ -2092,9 +2360,10 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     $("lockAppName").textContent = STATE.app_name || "WPS 签到助手（第三方）";
     $("lockSubDesc").textContent = isSetup
       ? "首次使用请先设置 Web 访问口令（原有账号与配置将完整保留）"
-      : "已开启访问口令保护，请输入口令解锁";
+      : (STATE.via_gateway ? "已开启飞牛网关二次口令保护，请输入应用口令解锁" : "已开启访问口令保护，请输入口令解锁");
     $("lockLoginPane").hidden = isSetup;
     $("lockSetupPane").hidden = !isSetup;
+    $("authLockFoot").hidden = false;
     $("lockPwdInput").value = "";
     $("lockSetupPwd1").value = "";
     $("lockSetupPwd2").value = "";
@@ -2414,6 +2683,13 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       if(typeof d.points_mall_url === "string" && d.points_mall_url){
         STATE.points_mall_url = normalizeWpsMallUrl(d.points_mall_url);
       }
+      if(typeof d.via_gateway === "boolean") STATE.via_gateway = d.via_gateway;
+      if(typeof d.gateway_user === "string") STATE.gateway_user = d.gateway_user;
+      if(typeof d.gateway_require_password === "boolean") STATE.gateway_require_password = d.gateway_require_password;
+      if(typeof d.password_configured === "boolean") STATE.password_configured = d.password_configured;
+      if(typeof d.tcp_enabled === "boolean") STATE.tcp_enabled = d.tcp_enabled;
+      if(typeof d.tcp_port === "number") STATE.tcp_port = d.tcp_port;
+      if(typeof d.scheduler_heartbeat === "string") STATE.scheduler_heartbeat = d.scheduler_heartbeat;
       if(typeof d.auth_enabled === "boolean") STATE.auth_enabled = d.auth_enabled;
       if(d.today) STATE.today = d.today;
       if(typeof d.auto_sign === "boolean") STATE.auto_sign = d.auto_sign;
@@ -2438,6 +2714,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
 
       // 渲染主页面（不触碰已打开的设置抽屉输入框）
       renderAll();
+      if(drawerOpen) renderRuntimeDiag();
       return d;
     });
   }
@@ -2680,21 +2957,13 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     copyModalText = "";
     $("btnTextModalCopy").hidden = true;
     $("textModal").hidden = false;
-    fetch("./api/changelog", { credentials: "same-origin" }).then(function(res){
-      var ct = res.headers.get("content-type") || "";
-      return res.text().then(function(txt){
-        if(ct.indexOf("application/json") !== -1){
-          try {
-            var j = JSON.parse(txt);
-            return j.changelog || j.content || j.text || "";
-          } catch(e){ return txt; }
-        }
-        return txt;
-      });
-    }).then(function(md){
+    apiRequest("GET", "./api/changelog").then(function(d){
+      if(!d || !d.ok){
+        $("textModalBody").innerHTML = '<div class="inline-msg err">' + esc((d && d.msg) || "更新日志加载失败，请稍后重试。") + "</div>";
+        return;
+      }
+      var md = typeof d.changelog === "string" ? d.changelog : (d.content || d.text || "");
       $("textModalBody").innerHTML = mdToSafeHtml(md);
-    }).catch(function(){
-      $("textModalBody").innerHTML = '<div class="inline-msg err">更新日志加载失败，请稍后重试。</div>';
     });
   }
 
@@ -3392,6 +3661,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   $("btnCheckinAll").addEventListener("click", startCheckinAll);
 
   // 访问口令事件（默认强制开启）
+  $("setGwRequirePwd").addEventListener("change", onGwRequirePwdChange);
   $("btnAuthChange").addEventListener("click", changeAuthPassword);
   $("btnAuthLogout").addEventListener("click", doLogout);
   $("btnLockSubmit").addEventListener("click", submitUnlock);
@@ -3407,6 +3677,13 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
   $("taskCard").addEventListener("change", function(e){
     var input = e.target && e.target.closest ? e.target.closest("input[data-task-key]") : null;
     if(input) onTaskToggle(input);
+  });
+
+  // 外观主题切换
+  ["themeBtnAuto", "themeBtnLight", "themeBtnDark"].forEach(function(id){
+    $(id).addEventListener("click", function(){
+      applyTheme(this.getAttribute("data-theme-choice"), true);
+    });
   });
 
   // 设置抽屉控件
@@ -3489,6 +3766,7 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
       if(act === "sign-one"){ startCheckinOne(id); return; }
       if(act === "check-one"){ checkValidOne(id); return; }
       if(act === "rename"){ openRenameModal(id); return; }
+      if(act === "toggle-auto"){ toggleAccountAuto(id); return; }
       if(act === "view-logs"){ openAccountLogs(id); return; }
       if(act === "view-history"){ openAccountHistory(id); return; }
       if(act === "delete-acc"){ deleteAccount(id); return; }
@@ -3603,20 +3881,54 @@ details.fold .fold-bd{padding:0 13px 13px;border-top:1px solid var(--line);paddi
     }
   });
 
-  window.addEventListener("beforeunload", function(){
-    if(authCtx.sid && navigator.sendBeacon){
+  var lastExitCanceledSid = "";
+  function cancelPendingQrOnExit(){
+    var sid = authCtx.sid;
+    if(!sid || sid === lastExitCanceledSid) return;
+    lastExitCanceledSid = sid;
+    var payload = JSON.stringify({ sid: sid });
+    try {
+      if(window.fetch){
+        fetch("./api/login/qr/cancel", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest"
+          },
+          body: payload,
+          credentials: "same-origin",
+          keepalive: true
+        }).catch(function(){});
+        return;
+      }
+    } catch(e){}
+    if(navigator.sendBeacon){
       try {
-        var blob = new Blob([JSON.stringify({ sid: authCtx.sid })], { type: "application/json" });
+        var blob = new Blob([payload], { type: "application/json" });
         navigator.sendBeacon("./api/login/qr/cancel", blob);
       } catch(e){}
     }
-  });
+  }
+  window.addEventListener("pagehide", cancelPendingQrOnExit);
+  window.addEventListener("beforeunload", cancelPendingQrOnExit);
 
   /* ==================== 初始化 ==================== */
+  applyTheme(getSavedTheme(), false);
   function initApp(){
     apiRequest("GET", "./api/auth/status").then(function(st){
       if(st && st.app_name) STATE.app_name = st.app_name;
       if(st && st.version) STATE.version = st.version;
+      if(st && typeof st.via_gateway === "boolean") STATE.via_gateway = st.via_gateway;
+      if(st && typeof st.gateway_user === "string") STATE.gateway_user = st.gateway_user;
+      if(st && typeof st.gateway_require_password === "boolean") STATE.gateway_require_password = st.gateway_require_password;
+      if(st && typeof st.password_configured === "boolean") STATE.password_configured = st.password_configured;
+      if(st && typeof st.tcp_enabled === "boolean") STATE.tcp_enabled = st.tcp_enabled;
+      if(st && typeof st.tcp_port === "number") STATE.tcp_port = st.tcp_port;
+      if(st && typeof st.auth_enabled === "boolean") STATE.auth_enabled = st.auth_enabled;
+      if(st && st._status === 403 && st.forbidden){
+        enterForbiddenState(st.msg || "仅 NAS 管理员可访问本应用");
+        return;
+      }
       if(!st || !st.authenticated){
         enterLockedState("", !!(st && st.setup_required));
         return;

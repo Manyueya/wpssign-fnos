@@ -130,6 +130,49 @@ DEFAULT_TASKS_CONFIG: Dict[str, bool] = {
 
 # 安全上限与过滤策略
 MAX_LOTTERY_DRAWS = 20
+_MAX_API_RESP_BYTES = 4 * 1024 * 1024
+_OFFICIAL_WPS_HOST_SUFFIXES = ('wps.cn', 'kdocs.cn')
+
+
+def is_official_wps_https_url(url: Any) -> bool:
+    """校验请求或重定向目标是否严格属于 WPS / 金山文档官方 HTTPS 域名（防跨站重定向泄露 Cookie）。"""
+    u = str(url or '').strip()
+    if not u or any(ch in u for ch in ('\r', '\n', '\x00')):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(u)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != 'https':
+        return False
+    if parsed.username or parsed.password:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port not in (None, 443):
+        return False
+    host = (parsed.hostname or '').strip().lower().rstrip('.')
+    if not host:
+        return False
+    return any(host == sfx or host.endswith('.' + sfx) for sfx in _OFFICIAL_WPS_HOST_SUFFIXES)
+
+
+class _SafeWpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """仅允许在官方 .wps.cn / .kdocs.cn HTTPS 域名内重定向，严禁跨站或降级 HTTP 带出 Cookie。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, str(newurl or ''))
+        if not is_official_wps_https_url(resolved):
+            raise urllib.error.HTTPError(
+                req.full_url,
+                code,
+                '已拦截非官方或非 HTTPS 重定向目标: %s' % resolved[:120],
+                headers,
+                fp,
+            )
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
 
 # 明确不可/不应由自动化执行的 task_event
 SKIP_EVENTS = {
@@ -335,6 +378,7 @@ class WpsClient:
         self.timeout = max(5, int(timeout))
         self.max_retries = max(0, int(max_retries))
         self._sleep_fn = sleep_fn or time.sleep
+        self._opener = urllib.request.build_opener(_SafeWpsRedirectHandler())
 
         self.logs: List[str] = []
         self.prizes: List[Dict[str, Any]] = []
@@ -393,25 +437,35 @@ class WpsClient:
             else None
         )
 
+        if not is_official_wps_https_url(full_url):
+            raise WpsError('拒绝请求非 WPS 官方 HTTPS 接口: %s' % str(full_url)[:120])
+
         last_err: Optional[Exception] = None
         total_attempts = self.max_retries + 1
         for attempt in range(total_attempts):
             req = urllib.request.Request(full_url, data=data, headers=headers or {}, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    raw = resp.read().decode('utf-8', errors='replace')
+                with self._opener.open(req, timeout=self.timeout) as resp:
+                    buf = resp.read(_MAX_API_RESP_BYTES + 1)
+                    if len(buf) > _MAX_API_RESP_BYTES:
+                        raise WpsNetworkError('上游响应体积超过 4MB 安全上限')
+                    raw = buf.decode('utf-8', errors='replace')
                     return resp.status, raw
             except urllib.error.HTTPError as e:
                 try:
-                    raw = e.read().decode('utf-8', errors='replace')
+                    raw = e.read(65536).decode('utf-8', errors='replace')
                 except Exception:
                     raw = ''
+                if 300 <= e.code < 400:
+                    raise WpsError('请求遭遇非法跨站重定向（HTTP %d）：%s' % (e.code, e.reason or ''))
                 # 5xx / 429 属于临时上游故障，允许退避重试；4xx 直接返回
                 if e.code in (429, 500, 502, 503, 504) and attempt + 1 < total_attempts:
                     backoff = (1.0 * (2 ** attempt)) + (secrets.randbelow(400) / 1000.0)
                     self._sleep(backoff)
                     continue
                 return e.code, raw
+            except WpsError:
+                raise
             except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as e:
                 last_err = e
                 if attempt + 1 < total_attempts:

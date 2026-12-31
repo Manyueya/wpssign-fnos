@@ -1,7 +1,7 @@
 #!/bin/bash
 umask 077
 
-### 升级回调：保留用户账号数据，同步或初始化自定义端口配置
+### 升级回调：完整保留用户账号、口令与原自定义端口；支持在升级向导按需选择切为纯统一网关或保留原独立 TCP 端口
 
 write_temp_log() {
     if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
@@ -9,20 +9,55 @@ write_temp_log() {
     fi
 }
 
+is_valid_port() {
+    local p="${1:-}"
+    if [[ "${p}" =~ ^[0-9]+$ ]] && [ "${p}" -ge 1024 ] && [ "${p}" -le 65535 ]; then
+        return 0
+    fi
+    return 1
+}
+
+parse_bool_flag() {
+    local raw
+    raw="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    case "${raw}" in
+        1|true|yes|on|enabled) echo "1" ;;
+        0|false|no|off|disabled) echo "0" ;;
+        *) echo "" ;;
+    esac
+}
+
 if [ -n "${TRIM_PKGVAR:-}" ]; then
     mkdir -p "${TRIM_PKGVAR}"
     chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
     PORT_FILE="${TRIM_PKGVAR}/port.conf"
-    if [ -n "${wizard_port:-}" ]; then
-        if ! [[ "${wizard_port}" =~ ^[0-9]+$ ]] || [ "${wizard_port}" -lt 1024 ] || [ "${wizard_port}" -gt 65535 ]; then
-            write_temp_log "无效的服务端口号：${wizard_port}（须为 1024–65535 之间的数字）。"
-            exit 1
+    TCP_FILE="${TRIM_PKGVAR}/tcp_enabled.conf"
+
+    # 优先无条件保留老版本已持久化的自定义端口，防止飞牛平台注入安装时的旧 wizard_port 覆盖用户后期改过的端口
+    EXISTING_PORT=""
+    if [ -r "${PORT_FILE}" ]; then
+        saved_p="$(head -n 1 "${PORT_FILE}" 2>/dev/null | tr -d '[:space:]')"
+        if is_valid_port "${saved_p}"; then
+            EXISTING_PORT="${saved_p}"
         fi
-        printf "%s\n" "${wizard_port}" > "${PORT_FILE}"
+    fi
+    if [ -z "${EXISTING_PORT}" ]; then
+        FALLBACK_PORT="${wizard_port:-${TRIM_SERVICE_PORT:-8393}}"
+        if ! is_valid_port "${FALLBACK_PORT}"; then
+            FALLBACK_PORT="8393"
+        fi
+        printf "%s\n" "${FALLBACK_PORT}" > "${PORT_FILE}"
         chmod 600 "${PORT_FILE}" 2>/dev/null || true
-    elif [ ! -f "${PORT_FILE}" ]; then
-        printf "%s\n" "${TRIM_SERVICE_PORT:-8393}" > "${PORT_FILE}"
-        chmod 600 "${PORT_FILE}" 2>/dev/null || true
+    fi
+
+    # 若用户在升级向导明确选择了独立端口策略则写入，否则保留既有 tcp_enabled.conf（从 v1.2.x 首次升级默认 0）
+    UPG_TCP="$(parse_bool_flag "${wizard_tcp_mode:-}")"
+    if [ -n "${UPG_TCP}" ]; then
+        printf "%s\n" "${UPG_TCP}" > "${TCP_FILE}"
+        chmod 600 "${TCP_FILE}" 2>/dev/null || true
+    elif [ ! -f "${TCP_FILE}" ]; then
+        printf "0\n" > "${TCP_FILE}"
+        chmod 600 "${TCP_FILE}" 2>/dev/null || true
     fi
 fi
 

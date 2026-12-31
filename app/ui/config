@@ -3,11 +3,26 @@
         "wpssign.main": {
             "title": "WPS 签到助手（第三方）",
             "icon": "images/icon_{0}.png",
-            "type": "url",
-            "protocol": "http",
-            "port": "${wizard_port}",
-            "url": "/",
-            "allUsers": false
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/wpssign",
+            "gatewaySocket": "app.sock",
+            "url": "/app/wpssign/",
+            "allUsers": false,
+            "control": {
+                "accessPerm": "readonly"
+            },
+            "feature": {
+                "app": {
+                    "navigationStyle": "default",
+                    "navigationBarTextStyle": "auto",
+                    "navigationBarBackgroundColor": "auto",
+                    "statusBarStyle": "default",
+                    "backgroundColor": "auto",
+                    "pageOrientation": "auto",
+                    "desktopMode": "auto"
+                }
+            }
         }
     }
 }

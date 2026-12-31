@@ -4,7 +4,10 @@ umask 077
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
 PORT_FILE="${TRIM_PKGVAR}/port.conf"
+TCP_ENABLED_FILE="${TRIM_PKGVAR}/tcp_enabled.conf"
 APP_DIR="${TRIM_APPDEST}"
+SOCKET_PATH="${TRIM_APPDEST}/app.sock"
+GATEWAY_PREFIX="/app/wpssign"
 CONFIG_FILE="${TRIM_PKGVAR}/wps-config.json"
 DEFAULT_PORT="8393"
 
@@ -16,11 +19,38 @@ is_valid_port() {
     return 1
 }
 
-resolve_port() {
-    if is_valid_port "${wizard_port:-}"; then
-        echo "${wizard_port}"
+parse_bool_flag() {
+    local raw
+    raw="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    case "${raw}" in
+        1|true|yes|on|enabled) echo "1" ;;
+        0|false|no|off|disabled) echo "0" ;;
+        *) echo "" ;;
+    esac
+}
+
+resolve_tcp_enabled() {
+    local flag=""
+    # 以回调脚本校验落盘的 tcp_enabled.conf 为最高优先级唯一真相源，防止平台缓存的旧环境变量覆盖
+    if [ -r "${TCP_ENABLED_FILE}" ]; then
+        local saved
+        saved="$(head -n 1 "${TCP_ENABLED_FILE}" 2>/dev/null | tr -d '[:space:]')"
+        flag="$(parse_bool_flag "${saved}")"
+        if [ -n "${flag}" ]; then
+            echo "${flag}"
+            return
+        fi
+    fi
+    flag="$(parse_bool_flag "${wizard_tcp_mode:-}")"
+    if [ -n "${flag}" ]; then
+        echo "${flag}"
         return
     fi
+    echo "0"
+}
+
+resolve_port() {
+    # 以回调脚本校验落盘的 port.conf 为最高优先级唯一真相源，防止平台缓存的旧 wizard_port 覆盖用户自定义端口
     if [ -r "${PORT_FILE}" ]; then
         local saved
         saved="$(head -n 1 "${PORT_FILE}" 2>/dev/null | tr -d '[:space:]')"
@@ -29,6 +59,10 @@ resolve_port() {
             return
         fi
     fi
+    if is_valid_port "${wizard_port:-}"; then
+        echo "${wizard_port}"
+        return
+    fi
     if is_valid_port "${TRIM_SERVICE_PORT:-}"; then
         echo "${TRIM_SERVICE_PORT}"
         return
@@ -36,6 +70,7 @@ resolve_port() {
     echo "${DEFAULT_PORT}"
 }
 
+TCP_ENABLED="$(resolve_tcp_enabled)"
 PORT="$(resolve_port)"
 
 PYTHON_BIN="$(command -v python3 || true)"
@@ -86,19 +121,59 @@ port_ready() {
 }
 
 health_ready() {
-    "${PYTHON_BIN}" - "${PORT}" <<'PY' >/dev/null 2>&1
-import json, sys, urllib.request
+    local check_port="0"
+    if [ "${TCP_ENABLED}" = "1" ]; then
+        check_port="${PORT}"
+    fi
+    "${PYTHON_BIN}" - "${SOCKET_PATH}" "${GATEWAY_PREFIX}" "${check_port}" <<'PY' >/dev/null 2>&1
+import json, os, socket, sys, urllib.request
 
-port = sys.argv[1]
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-req = urllib.request.Request(f"http://127.0.0.1:{port}/api/health", method="GET")
-with opener.open(req, timeout=2.0) as resp:
-    if resp.status != 200:
-        sys.exit(1)
-    data = json.loads(resp.read(4096).decode("utf-8"))
-    if data.get("ok") is True and data.get("app") == "wpssign":
-        sys.exit(0)
-sys.exit(1)
+sock_path = sys.argv[1]
+prefix = sys.argv[2].rstrip("/")
+tcp_port = int(sys.argv[3] or "0")
+
+# 1. 强制校验飞牛统一网关 Unix Socket 就绪且归属本应用
+if not os.path.exists(sock_path):
+    sys.exit(1)
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(2.0)
+try:
+    s.connect(sock_path)
+    req_raw = (
+        f"GET {prefix}/api/health HTTP/1.1\r\n"
+        f"Host: localhost\r\n"
+        f"Connection: close\r\n\r\n"
+    ).encode("ascii")
+    s.sendall(req_raw)
+    chunks = []
+    while True:
+        buf = s.recv(4096)
+        if not buf:
+            break
+        chunks.append(buf)
+finally:
+    s.close()
+
+raw = b"".join(chunks)
+sep = raw.find(b"\r\n\r\n")
+if sep < 0 or b" 200 " not in raw[:sep].split(b"\r\n", 1)[0]:
+    sys.exit(1)
+data = json.loads(raw[sep + 4:].decode("utf-8"))
+if not (data.get("ok") is True and data.get("app") == "wpssign"):
+    sys.exit(1)
+
+# 2. 若启用了可选独立 TCP 端口，则同步校验 TCP 通道健康
+if tcp_port > 0:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(f"http://127.0.0.1:{tcp_port}/api/health", method="GET")
+    with opener.open(req, timeout=2.0) as resp:
+        if resp.status != 200:
+            sys.exit(1)
+        tdata = json.loads(resp.read(4096).decode("utf-8"))
+        if not (tdata.get("ok") is True and tdata.get("app") == "wpssign"):
+            sys.exit(1)
+
+sys.exit(0)
 PY
 }
 
@@ -128,41 +203,53 @@ start_process() {
 
     mkdir -p "${TRIM_PKGVAR}"
     chmod 700 "${TRIM_PKGVAR}" 2>/dev/null || true
+    printf "%s\n" "${TCP_ENABLED}" > "${TCP_ENABLED_FILE}"
+    chmod 600 "${TCP_ENABLED_FILE}" 2>/dev/null || true
     printf "%s\n" "${PORT}" > "${PORT_FILE}"
     chmod 600 "${PORT_FILE}" 2>/dev/null || true
     rotate_log_if_needed
 
-    # 启动前检测目标端口是否已被其他服务占用，杜绝端口冲突时误报启动成功
-    if port_ready; then
-        write_temp_log "端口 ${PORT} 已被其他服务占用，请在应用配置中更换其他空闲端口（1024–65535）。"
-        log_msg "ERROR: port ${PORT} is already in use by another process"
-        return 1
+    local run_port="0"
+    if [ "${TCP_ENABLED}" = "1" ]; then
+        # 仅在开启可选独立端口时检测端口占用，杜绝端口冲突时误报启动成功
+        if port_ready; then
+            write_temp_log "独立端口 ${PORT} 已被其他服务占用，请在应用配置中更换空闲端口（1024–65535）或关闭独立端口仅用飞牛统一网关。"
+            log_msg "ERROR: port ${PORT} is already in use by another process"
+            return 1
+        fi
+        run_port="${PORT}"
     fi
 
-    log_msg "starting wpssign server on port ${PORT} ..."
-    "${PYTHON_BIN}" "${APP_DIR}/server.py" --port "${PORT}" --config "${CONFIG_FILE}" >> "${LOG_FILE}" 2>&1 &
+    rm -f "${SOCKET_PATH}" 2>/dev/null || true
+
+    log_msg "starting wpssign server (gateway=${SOCKET_PATH}, tcp_enabled=${TCP_ENABLED}, port=${run_port}) ..."
+    "${PYTHON_BIN}" "${APP_DIR}/server.py" \
+        --gateway-socket "${SOCKET_PATH}" \
+        --gateway-prefix "${GATEWAY_PREFIX}" \
+        --port "${run_port}" \
+        --config "${CONFIG_FILE}" >> "${LOG_FILE}" 2>&1 &
     local new_pid=$!
     printf "%s\n" "${new_pid}" > "${PID_FILE}"
 
-    # 15 秒内同时校验进程存活与 /api/health 响应确认服务归属本应用，超时或进程提前退出均返回非 0
+    # 15 秒内校验进程存活 + 统一网关 Socket（及可选 TCP 端口）健康响应
     local i=0
     while [ ${i} -lt 30 ]; do
         if ! check_process "${new_pid}"; then
-            rm -f "${PID_FILE}"
-            write_temp_log "服务进程启动后提前退出（可能是端口 ${PORT} 已被其他服务占用），请在应用配置中更换端口或查看日志：${LOG_FILE}"
-            log_msg "ERROR: process ${new_pid} exited prematurely on port ${PORT}"
+            rm -f "${PID_FILE}" "${SOCKET_PATH}"
+            write_temp_log "服务进程启动后提前退出，请检查应用配置或日志：${LOG_FILE}"
+            log_msg "ERROR: process ${new_pid} exited prematurely (tcp_enabled=${TCP_ENABLED}, port=${run_port})"
             return 1
         fi
         if health_ready && check_process "${new_pid}"; then
-            log_msg "started and healthy on 127.0.0.1:${PORT} (pid ${new_pid})"
+            log_msg "started and healthy (gateway=${SOCKET_PATH}, tcp=${run_port}, pid=${new_pid})"
             return 0
         fi
         sleep 0.5
         i=$((i + 1))
     done
 
-    # 超时未就绪：清理残留进程并返回失败
-    log_msg "ERROR: health check on port ${PORT} not ready after 15s (pid ${new_pid}), cleaning up"
+    # 超时未就绪：清理残留进程与 Socket 并返回失败
+    log_msg "ERROR: health check not ready after 15s (pid ${new_pid}), cleaning up"
     if check_process "${new_pid}"; then
         kill -TERM "${new_pid}" 2>/dev/null || true
         sleep 1
@@ -170,8 +257,8 @@ start_process() {
             kill -KILL "${new_pid}" 2>/dev/null || true
         fi
     fi
-    rm -f "${PID_FILE}"
-    write_temp_log "服务启动超时（端口 ${PORT} 健康检查未在 15 秒内通过），请检查端口占用或日志：${LOG_FILE}"
+    rm -f "${PID_FILE}" "${SOCKET_PATH}"
+    write_temp_log "服务启动超时（统一网关 Socket 或端口健康检查未在 15 秒内通过），请查看日志：${LOG_FILE}"
     return 1
 }
 
@@ -194,6 +281,7 @@ stop_process() {
         fi
         rm -f "${PID_FILE}"
     fi
+    rm -f "${SOCKET_PATH}" 2>/dev/null || true
     return 0
 }
 

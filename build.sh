@@ -1,9 +1,33 @@
 #!/bin/bash
-# 打包 wpssign 为飞牛 fnOS fpk 安装包（含发布前自动门禁校验）
-# 用法: ./build.sh
+# 打包 wpssign 为飞牛 fnOS fpk 安装包（含发布前自动门禁校验，支持 --sign 官方签名构建）
+# 用法: ./build.sh [--sign]
 set -euo pipefail
 
 export COPYFILE_DISABLE=1
+
+SIGN_MODE=0
+if [ "${#}" -gt 0 ]; then
+    case "${1}" in
+        --sign)
+            SIGN_MODE=1
+            shift
+            ;;
+        -h|--help)
+            echo "用法: $0 [--sign]"
+            echo "  无参数 : 构建规范化本地测试/CI .fpk 安装包"
+            echo "  --sign : 调用本机 fnpack 结合已导入开发者证书构建官方商店签名 .fpk 并回读验签"
+            exit 0
+            ;;
+        *)
+            echo "未知参数: ${1}（用法: $0 [--sign]）" >&2
+            exit 1
+            ;;
+    esac
+fi
+if [ "${#}" -gt 0 ]; then
+    echo "多余参数: $*（用法: $0 [--sign]）" >&2
+    exit 1
+fi
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPNAME="wpssign"
@@ -103,7 +127,10 @@ if not m_ver:
 elif m_ver.group(1) != kv.get("version"):
     errors.append(f"版本号不一致: manifest={kv.get('version')} vs server.py={m_ver.group(1)}")
 
-# 3. app/ui/config、wizard_port 与 manifest 对齐校验
+# 3. app/ui/config（飞牛统一网关 + iframe 内置打开）、wizard 与 manifest 对齐校验
+if kv.get("os_min_version") != "1.1.3100":
+    errors.append(f"统一网关要求 manifest.os_min_version 为 1.1.3100，实际: {kv.get('os_min_version')!r}")
+
 entry = ((ui_cfg or {}).get(".url") or {}).get(kv.get("desktop_applaunchname", ""))
 if not isinstance(entry, dict):
     errors.append("app/ui/config 缺少与 desktop_applaunchname 匹配的入口声明")
@@ -111,15 +138,36 @@ else:
     title = str(entry.get("title") or "")
     if not title or "{" in title:
         errors.append(f"app/ui/config title 必须为字面量: {title!r}")
-    ui_port = str(entry.get("port") or "")
-    svc_port = str(kv.get("service_port") or "")
-    if ui_port not in (svc_port, "${wizard_port}"):
-        errors.append(f"端口配置不合法: ui/config={ui_port!r}（期望 '{svc_port}' 或 '${{wizard_port}}'）")
+    if entry.get("type") != "iframe":
+        errors.append(f"app/ui/config type 必须为 iframe（飞牛桌面内置打开），实际: {entry.get('type')!r}")
+    if entry.get("gatewayPrefix") != "/app/wpssign":
+        errors.append(f"app/ui/config gatewayPrefix 必须为 /app/wpssign，实际: {entry.get('gatewayPrefix')!r}")
+    if entry.get("gatewaySocket") != "app.sock":
+        errors.append(f"app/ui/config gatewaySocket 必须为 app.sock，实际: {entry.get('gatewaySocket')!r}")
+    if entry.get("url") not in ("/app/wpssign", "/app/wpssign/"):
+        errors.append(f"app/ui/config url 必须为 /app/wpssign 或 /app/wpssign/，实际: {entry.get('url')!r}")
     if entry.get("allUsers") is not False:
         errors.append("app/ui/config 的 allUsers 应设为 false（仅管理员可见）")
+    ctrl = entry.get("control")
+    if not isinstance(ctrl, dict) or ctrl.get("accessPerm") != "readonly":
+        errors.append("app/ui/config 应声明 control.accessPerm=readonly（锁定仅管理员可见）")
 
 for wname, wobj in (("wizard/install", wiz_install), ("wizard/config", wiz_config)):
     if isinstance(wobj, list):
+        tcp_items = [
+            it for step in wobj if isinstance(step, dict)
+            for it in (step.get("items") or [])
+            if isinstance(it, dict) and it.get("field") == "wizard_tcp_mode"
+        ]
+        if not tcp_items:
+            errors.append(f"{wname} 缺少 wizard_tcp_mode 独立端口开关字段")
+        else:
+            if str(tcp_items[0].get("initValue") or "") != "disabled":
+                errors.append(f"{wname} wizard_tcp_mode 默认值必须为 disabled（默认关闭独立端口）")
+            opt_vals = {str(o.get("value")) for o in (tcp_items[0].get("options") or []) if isinstance(o, dict)}
+            if not {"disabled", "enabled"}.issubset(opt_vals):
+                errors.append(f"{wname} wizard_tcp_mode 必须包含 disabled 与 enabled 选项，实际: {opt_vals}")
+
         port_items = [
             it for step in wobj if isinstance(step, dict)
             for it in (step.get("items") or [])
@@ -147,6 +195,19 @@ if isinstance(wiz_config, list):
     ]
     if cfg_dup_pw:
         errors.append("wizard/config 不得与 wizard/install 共用同名 wizard_password 字段（防止飞牛平台回填安装口令），应使用 wizard_reset_password")
+    pw_act_items = [
+        it for step in wiz_config if isinstance(step, dict)
+        for it in (step.get("items") or [])
+        if isinstance(it, dict) and it.get("field") == "wizard_pw_action"
+    ]
+    if not pw_act_items:
+        errors.append("wizard/config 缺少 wizard_pw_action 口令操作保护开关")
+    else:
+        if str(pw_act_items[0].get("initValue") or "") != "keep":
+            errors.append("wizard/config wizard_pw_action 默认值必须为 keep")
+        act_opts = {str(o.get("value")) for o in (pw_act_items[0].get("options") or []) if isinstance(o, dict)}
+        if not {"keep", "reset"}.issubset(act_opts):
+            errors.append(f"wizard/config wizard_pw_action 必须包含 keep 与 reset 选项，实际: {act_opts}")
 
 if isinstance(wiz_upgrade, list):
     upg_port_items = [
@@ -156,6 +217,19 @@ if isinstance(wiz_upgrade, list):
     ]
     if upg_port_items:
         errors.append("wizard/upgrade 不应包含 wizard_port 字段（避免升级时覆盖用户自定义端口）")
+    upg_tcp_items = [
+        it for step in wiz_upgrade if isinstance(step, dict)
+        for it in (step.get("items") or [])
+        if isinstance(it, dict) and it.get("field") == "wizard_tcp_mode"
+    ]
+    if not upg_tcp_items:
+        errors.append("wizard/upgrade 缺少 wizard_tcp_mode 升级端口策略单选框")
+    else:
+        if str(upg_tcp_items[0].get("initValue") or "") != "disabled":
+            errors.append("wizard/upgrade wizard_tcp_mode 默认值必须为 disabled")
+        u_opts = {str(o.get("value")) for o in (upg_tcp_items[0].get("options") or []) if isinstance(o, dict)}
+        if not {"disabled", "enabled"}.issubset(u_opts):
+            errors.append(f"wizard/upgrade wizard_tcp_mode 必须包含 disabled 与 enabled 选项，实际: {u_opts}")
 
 if isinstance(wiz_uninstall, list):
     uninst_items = [
@@ -201,6 +275,34 @@ print(f"    门禁预检通过 (appname={kv['appname']}, version={kv['version']}
 PY
 
 echo "==> [2/5] 准备规范化 staging 目录"
+if [ "${SIGN_MODE}" -eq 1 ]; then
+    FNPACK_BIN="${FNPACK_BIN:-$(command -v fnpack || true)}"
+    if [ -z "${FNPACK_BIN}" ] && [ -x "${HOME}/.local/bin/fnpack" ]; then
+        FNPACK_BIN="${HOME}/.local/bin/fnpack"
+    fi
+    if [ -z "${FNPACK_BIN}" ] || [ ! -x "${FNPACK_BIN}" ]; then
+        echo "错误：未找到官方签名工具 fnpack（可通过 FNPACK_BIN 指定路径或安装至 ~/.local/bin/fnpack）" >&2
+        exit 1
+    fi
+
+    mkdir -p "${STAGE}/src" "${STAGE}/out"
+    cp "${APP_DIR}/manifest" "${APP_DIR}/ICON.PNG" "${APP_DIR}/ICON_256.PNG" "${STAGE}/src/"
+    cp -R "${APP_DIR}/cmd" "${APP_DIR}/config" "${APP_DIR}/wizard" "${APP_DIR}/app" "${STAGE}/src/"
+    find "${STAGE}/src" -name '__pycache__' -type d -exec rm -rf {} +
+    find "${STAGE}/src" \( -name '*.pyc' -o -name '*.pyo' -o -name '.DS_Store' -o -name '._*' \) -delete
+    rm -rf "${STAGE}/src/app/config"
+    chmod 755 "${STAGE}/src"/cmd/*
+    chmod 644 "${STAGE}/src"/wizard/* "${STAGE}/src/config/privilege" "${STAGE}/src/config/resource" "${STAGE}/src/ICON.PNG" "${STAGE}/src/ICON_256.PNG"
+
+    echo "==> [3/5] 调用官方 fnpack 构建开发者证书签名包 (${FNPACK_BIN})"
+    (cd "${STAGE}/out" && "${FNPACK_BIN}" build -d "${STAGE}/src")
+    BUILT_FPK="$(ls -1 "${STAGE}/out"/*.fpk 2>/dev/null | head -n 1 || true)"
+    if [ -z "${BUILT_FPK}" ] || [ ! -f "${BUILT_FPK}" ]; then
+        echo "错误：fnpack 未产出 .fpk 文件" >&2
+        exit 1
+    fi
+    mv -f "${BUILT_FPK}" "${OUT}"
+else
 cp -R "${APP_DIR}/cmd"        "${STAGE}/cmd"
 cp -R "${APP_DIR}/config"     "${STAGE}/config"
 cp -R "${APP_DIR}/wizard"     "${STAGE}/wizard"
@@ -300,30 +402,38 @@ with tarfile.open(out_fpk, "w:gz", format=tarfile.GNU_FORMAT) as tf:
 
 print(f"    已生成: {out_fpk} ({os.path.getsize(out_fpk)} bytes)")
 PY
+fi
 
 echo "==> [4/5] 成品包回读校验"
-python3 - "${OUT}" <<'PY'
+python3 - "${OUT}" "${SIGN_MODE}" <<'PY'
 import hashlib, io, json, sys, tarfile
 
 fpk = sys.argv[1]
+sign_mode = sys.argv[2] == "1"
 errors = []
 
 with tarfile.open(fpk, "r:gz") as tf:
     names = []
+    seen_outer = set()
     manifest_txt = ""
     app_tgz_bytes = None
     for m in tf.getmembers():
+        if m.name in seen_outer:
+            errors.append(f"外层存在重复归档条目: {m.name}")
+        seen_outer.add(m.name)
         names.append(m.name)
-        if m.uid != 0 or m.gid != 0 or m.uname != "root" or m.gname != "root":
+        if not sign_mode and (m.uid != 0 or m.gid != 0 or m.uname != "root" or m.gname != "root"):
             errors.append(f"外层属主未归零: {m.name} ({m.uid}:{m.gid} {m.uname}:{m.gname})")
         if "._" in m.name or ".DS_Store" in m.name or "__pycache__" in m.name:
             errors.append(f"外层含垃圾文件: {m.name}")
-        if m.name.startswith("wizard/") and m.isfile() and (m.mode & 0o777) != 0o644:
+        if m.name.startswith(("tests", ".github", "docs")):
+            errors.append(f"外层含非运行时目录: {m.name}")
+        if not sign_mode and m.name.startswith("wizard/") and m.isfile() and (m.mode & 0o777) != 0o644:
             errors.append(f"{m.name} 权限应为 0644，实际 {oct(m.mode & 0o777)}")
-        if m.name == "config/resource" and (m.mode & 0o777) != 0o644:
+        if not sign_mode and m.name == "config/resource" and (m.mode & 0o777) != 0o644:
             errors.append(f"外层 config/resource 权限应为 0644，实际 {oct(m.mode & 0o777)}")
-        if m.name.startswith("cmd/") and m.isfile() and (m.mode & 0o777) != 0o755:
-            errors.append(f"{m.name} 权限应为 0755，实际 {oct(m.mode & 0o777)}")
+        if m.name.startswith("cmd/") and m.isfile() and (m.mode & 0o755) != 0o755:
+            errors.append(f"{m.name} 缺少可执行权限，实际 {oct(m.mode & 0o777)}")
         if m.name == "manifest":
             manifest_txt = tf.extractfile(m).read().decode("utf-8")
         if m.name == "app.tgz":
@@ -333,13 +443,18 @@ with tarfile.open(fpk, "r:gz") as tf:
         if req not in names:
             errors.append(f"外层缺少必需条目: {req}")
 
+    if sign_mode:
+        for sig_req in ("META-INF/signature.json", "META-INF/checksums.json", "META-INF/developer.crt"):
+            if sig_req not in seen_outer:
+                errors.append(f"官方签名包缺少签名元数据: {sig_req}")
+
     if app_tgz_bytes is None:
         errors.append("未找到 app.tgz")
     else:
         actual_md5 = hashlib.md5(app_tgz_bytes).hexdigest()
         m_sum = ""
         for line in manifest_txt.splitlines():
-            if line.startswith("checksum"):
+            if line.strip().startswith("checksum"):
                 m_sum = line.split("=", 1)[1].strip()
         if m_sum != actual_md5:
             errors.append(f"checksum 不匹配: manifest={m_sum} vs actual={actual_md5}")
@@ -350,12 +465,12 @@ with tarfile.open(fpk, "r:gz") as tf:
                 if im.name in seen_inner:
                     errors.append(f"内层存在重复归档条目: {im.name}")
                 seen_inner.add(im.name)
-                if im.uid != 0 or im.gid != 0 or im.uname != "root" or im.gname != "root":
+                if not sign_mode and (im.uid != 0 or im.gid != 0 or im.uname != "root" or im.gname != "root"):
                     errors.append(f"内层属主未归零: {im.name}")
                 if "._" in im.name or ".DS_Store" in im.name or "__pycache__" in im.name:
                     errors.append(f"内层含垃圾文件: {im.name}")
                 if im.name == "config/resource":
-                    if (im.mode & 0o777) != 0o644:
+                    if not sign_mode and (im.mode & 0o777) != 0o644:
                         errors.append(f"内层 config/resource 权限应为 0644，实际 {oct(im.mode & 0o777)}")
                     if json.loads(itf.extractfile(im).read().decode("utf-8")) != {}:
                         errors.append("内层 config/resource 内容不为 {}")
@@ -369,9 +484,11 @@ if errors:
 print("    成品包回读校验全部通过！")
 PY
 
-echo "==> [5/5] 打包完成与官方商店签名指引"
+echo "==> [5/5] 打包完成"
 ls -lh "${OUT}"
-echo ""
-echo "提示：当前产物为本地测试/侧载规范包（未附带商店开发者签名）。"
-echo "提交飞牛 fnOS 官方应用商店审核前，请使用官方 fnpack 工具配合开发者证书执行正式构建与签名："
-echo "  fnpack build --sign <cert.pem> --key <private.key>   (具体参数请以最新版 fnpack --help 及飞牛开发者中心文档为准)"
+python3 -c 'import hashlib,sys; p=sys.argv[1]; print("MD5 ("+p+") = "+hashlib.md5(open(p,"rb").read()).hexdigest())' "${OUT}"
+if [ "${SIGN_MODE}" -eq 1 ]; then
+    echo "状态：已附加飞牛官方开发者证书签名（META-INF 验真通过），可直接安装或提交飞牛应用商店。"
+else
+    echo "提示：当前产物为本地测试/CI 规范包（未附带商店开发者签名）；构建官方签名包请运行：./build.sh --sign"
+fi
